@@ -18,12 +18,11 @@ struct BlobView: View {
                 
                 // ── 3. Soft-body jelly blobs ─────────────────────────────────
                 //  Each blob is a Verlet ring simulated in BlobModel; the view
-                //  just draws whatever perimeter the physics produces. The ring
-                //  breathes at rest and jiggles/settles when stretched, so no
-                //  procedural wobble or separate stretch connector is needed.
-                ForEach(model.blobs) { blob in
-                    JellyBlobRender(points: blob.ringPoints)
-                }
+                //  just draws whatever perimeter the physics produces. The blobs
+                //  are composited as metaballs so that nearby ones bulge toward
+                //  each other, join through a thinning neck, and snap apart —
+                //  the connector is emergent, not a separate drawn element.
+                GooeyBlobRender(rings: model.blobs.map(\.ringPoints), size: geo.size)
             }
             .contentShape(Rectangle())     // entire canvas receives touch events
             .gesture(dragGesture)
@@ -55,29 +54,77 @@ struct BlobView: View {
     }
 }
 
-// MARK: - Jelly Blob Render
+// MARK: - Gooey Blob Render
 
-/// Draws one soft-body blob from its perimeter points, layering a neumorphic
-/// drop shadow, the body fill, and a soft inner rim so it reads as a glossy,
-/// slightly translucent piece of jelly rather than a flat sticker.
-private struct JellyBlobRender: View {
-    let points: [CGPoint]
-    
+/// Draws every blob into one metaball field so they behave like a single body of
+/// liquid: nearby blobs bulge toward each other, join through a thinning neck,
+/// and snap apart as they separate.
+///
+/// The trick is a blur followed by an alpha threshold. Blurring spreads each
+/// blob's alpha into a soft falloff; where two falloffs overlap the summed alpha
+/// clears the threshold and the two silhouettes resolve as one connected shape.
+/// Nothing is drawn between the blobs — the neck is emergent, which is why it
+/// thins and breaks on its own as they part.
+///
+/// Previously each blob was rendered independently, so two of them sat as
+/// separate circles right up until the merge threshold fired and they popped
+/// into one.
+private struct GooeyBlobRender: View {
+    let rings: [[CGPoint]]
+    let size: CGSize
+
+    /// How far the field reaches — i.e. how far apart blobs start bulging toward
+    /// each other. Must stay in step with `BlobModel`'s merge distances so the
+    /// logical merge lands on the frame the neck visually snaps.
+    private let fieldReach: CGFloat = 14
+    /// Alpha cutoff for the body. Lower = thicker, longer-lived necks.
+    private let bodyThreshold = 0.42
+    /// A higher cutoff yields a slightly shrunken silhouette; the difference
+    /// between the two is the rim band.
+    private let rimThreshold = 0.60
+
     var body: some View {
-        let shape = JellyBlobShape(points: points)
-        shape
-            .fill(Color.accent)
-        // Top-left highlight → lower-right shadow gives the blob weight.
+        field(threshold: bodyThreshold, color: .accent)
+            // Top-left highlight → lower-right shadow gives the mass weight.
+            // Applied to the fused silhouette rather than per blob, so a merged
+            // pair casts one shadow instead of two overlapping ones.
             .shadow(color: Color.white.opacity(0.28), radius: 4, x: -2, y: -2)
             .shadow(color: Color(red: 0.537, green: 0.141, blue: 0.141).opacity(0.50),
                     radius: 7, x: 3, y: 4)
-        // Soft glossy rim — a faint bright edge that catches the light and
-        // sells the wet, gelatinous surface as the outline flexes.
+            // Soft glossy rim — a faint bright edge that catches the light and
+            // sells the wet surface as the outline flexes. Built by punching the
+            // shrunken silhouette out of the full one, so it traces the fused
+            // outline (including the necks) instead of each blob separately.
             .overlay {
-                shape.stroke(Color.white.opacity(0.22), lineWidth: 2)
+                field(threshold: bodyThreshold, color: .white)
+                    .overlay {
+                        field(threshold: rimThreshold, color: .black)
+                            .blendMode(.destinationOut)
+                    }
+                    .compositingGroup()
+                    .opacity(0.22)
                     .blur(radius: 1.5)
                     .blendMode(.plusLighter)
             }
+            .allowsHitTesting(false)
+    }
+
+    /// One pass of the metaball field at a given alpha cutoff.
+    private func field(threshold: Double, color: Color) -> some View {
+        Canvas { context, _ in
+            // Filters apply to later-drawn content in reverse order of addition:
+            // the blur runs first, then the threshold resolves the blurred field
+            // into a hard-edged silhouette.
+            context.addFilter(.alphaThreshold(min: threshold, color: color))
+            context.addFilter(.blur(radius: fieldReach))
+            context.drawLayer { layer in
+                for ring in rings {
+                    layer.fill(JellyBlobShape.catmullRomClosedPath(points: ring),
+                               with: .color(.white))
+                }
+            }
+        }
+        .frame(width: size.width, height: size.height)
     }
 }
 
