@@ -107,10 +107,14 @@ class PenModel: ObservableObject {
             buttonState = .beingClicked
             
             let speed = min(abs(velocity.height) / 400.0, 1.0)
-            
-            let intensity = 2.0 + (speed * 0.7)
-            let sharpness = 1.8 + (speed * 0.8)
-            
+
+            // Core Haptics is a 0…1 contract. These used to run 2.0–2.7, which
+            // threw out of the pattern builder and dumped the click onto the
+            // blunt UIImpact fallback — so the press/release character was never
+            // actually reaching the Taptic Engine.
+            let intensity = 0.75 + (speed * 0.25)
+            let sharpness = 0.70 + (speed * 0.30)
+
             HapticsManager.shared.playClick(intensity: Double(intensity), sharpness: Double(sharpness))
             
             // NEW: Fire the procedural synth (isRelease: false)
@@ -125,10 +129,13 @@ class PenModel: ObservableObject {
         buttonState = (preClickState == .clicked) ? .unclicked : .clicked
         
         let heldFactor = min(pressDuration / 0.5, 1.0)
-        
-        let intensity = 3.0 - (heldFactor * 0.5)
-        let sharpness = 2.5 - (heldFactor * 0.4)
-        
+
+        // Release hits harder than press (the latch snapping back), and a long
+        // hold releases slightly softer. Full 1.0 here earns the transient+body
+        // pattern in HapticsManager, which is where the real thunk comes from.
+        let intensity = 1.0 - (heldFactor * 0.15)
+        let sharpness = 0.95 - (heldFactor * 0.15)
+
         HapticsManager.shared.playClick(intensity: Double(intensity), sharpness: Double(sharpness))
         
         // NEW: Fire the procedural synth (isRelease: true)

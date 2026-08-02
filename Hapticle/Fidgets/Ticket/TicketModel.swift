@@ -160,8 +160,11 @@ final class TicketModel: ObservableObject {
             
             while hapticPhase >= 1.0 {
                 hapticPhase -= 1.0
-                let dynamicSharpness = 1.0 + (Double(speedNorm) * 0.4)
-                HapticsManager.shared.playClick(intensity: 1.5, sharpness: dynamicSharpness)
+                // Core Haptics is a 0…1 contract; these ran 1.5/1.0–1.4 and were
+                // being rejected, so every perforation tick was landing as the
+                // same blunt fallback impact regardless of tear speed.
+                let dynamicSharpness = 0.75 + (Double(speedNorm) * 0.25)
+                HapticsManager.shared.playClick(intensity: 0.85, sharpness: dynamicSharpness)
             }
         }
     }
@@ -231,9 +234,12 @@ final class TicketModel: ObservableObject {
         
         if isStraightTear {
             for i in 0..<3 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.03) {
-                    let decay = Double(i) * 0.2
-                    HapticsManager.shared.playClick(intensity: 3.0 - decay, sharpness: 1.0)
+                // 45ms spacing, clear of HapticsManager's 30ms rate-limit window.
+                // At exactly 30ms these decaying ticks sat on the boundary and
+                // the 2nd and 3rd dropped out unpredictably.
+                DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.045) {
+                    let decay = Double(i) * 0.15
+                    HapticsManager.shared.playClick(intensity: 1.0 - decay, sharpness: 1.0)
                 }
             }
             SoundManager.shared.startTearing(rate: 60.0, volume: 1.0)
@@ -247,7 +253,7 @@ final class TicketModel: ObservableObject {
                 SoundManager.shared.playTearSnap()
             }
         } else {
-            HapticsManager.shared.playClick(intensity: 2.5, sharpness: 0.8)
+            HapticsManager.shared.playClick(intensity: 1.0, sharpness: 0.8)
             SoundManager.shared.playTearSnap()
         }
         

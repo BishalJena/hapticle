@@ -9,7 +9,8 @@ class DialModel: ObservableObject {
     @Published var rotationAngle: Double = 0.0
     @Published var isDragging: Bool = false
     @Published var isPressed: Bool = false
-    
+
+
     // MARK: - Tunable Physics Parameters (Exposed to Debug View)
     @Published var mass: Double = 2.0                     // Dial Mass (controls inertia)
     @Published var damping: Double = 1.5                 // Damping Coefficient (friction)
@@ -43,7 +44,7 @@ class DialModel: ObservableObject {
     func handleDragStarted(at point: CGPoint, dialCenter: CGPoint) {
         isDragging = true
         isPressed = true
-        
+
         let rx = point.x - dialCenter.x
         let ry = point.y - dialCenter.y
         touchRadius = Double(hypot(rx, ry))
@@ -261,7 +262,7 @@ class DialModel: ObservableObject {
             }
         }
     }
-    
+
     // MARK: - Private Helper Math
     
     private func calculateAngle(from point: CGPoint, relativeTo center: CGPoint) -> Double {

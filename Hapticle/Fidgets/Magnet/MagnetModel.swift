@@ -30,10 +30,16 @@ class MagnetModel: ObservableObject {
     @Published var isDragging: Bool = false
     @Published var isPressed: Bool = false
 
+
     // MARK: - Tunable Physics Parameters (starting points; tune by feel)
 
     @Published var mass: Double = 0.25
-    @Published var damping: Double = 1.8            // low friction so flicked orbits persist
+    /// Free-flight friction. Kept very low so the knob never reaches terminal
+    /// velocity on its way home: at the old 1.8 the constant far-field force
+    /// balanced friction at ~250pt/s within ~0.14s, so the entire glide ran at a
+    /// dead constant speed. With almost no friction the field's inverse-square
+    /// rise is what you actually feel — slow drift far out, hard rush at the band.
+    @Published var damping: Double = 0.3
 
     @Published var fingerSpring: Double = 1400.0    // spring pulling the knob toward the finger while dragging
     /// Damping while dragging, tuned near-critical for the finger spring
@@ -50,7 +56,10 @@ class MagnetModel: ObservableObject {
     /// magnet home in a second or two rather than strand it mid-glide.
     @Published var fieldGain: Double = 2_200_000.0
     @Published var fieldSoftening: Double = 8.0
-    @Published var fieldFloor: Double = 450.0
+    /// Deliberately weak: the floor exists only so a magnet parked in a far
+    /// corner still drifts home eventually. Any higher and it dominates the whole
+    /// return trip, flattening the inverse-square curve into a constant pull.
+    @Published var fieldFloor: Double = 150.0
     @Published var fieldMax: Double = 35_000.0
 
     /// Radius around the ring's exact center where the field fades to zero —
@@ -85,7 +94,7 @@ class MagnetModel: ObservableObject {
     /// The near-band field is stiff (dF/dd is huge at contact), so a single
     /// 60 Hz Euler step can overshoot and jitter. Sub-stepping keeps the
     /// integration stable without softening the field.
-    private let substeps = 4
+    private let substeps = 6
     private let maxSpeed: Double = 5000.0
 
     init() {
@@ -140,6 +149,10 @@ class MagnetModel: ObservableObject {
         if frameDt <= 0 || frameDt > 0.1 { frameDt = 1.0 / 60.0 }
         lastFrameTimestamp = link.timestamp
 
+        // Signed distance from the band before and after the frame, so a fast
+        // arrival that steps clean over the contact band is still caught (below).
+        let signedDistanceBefore = hypot(position.x, position.y) - ringRadius
+
         let dt = frameDt / Double(substeps)
         for _ in 0..<substeps {
             var force = ringFieldForce() + bezelRepulsionForce()
@@ -159,7 +172,8 @@ class MagnetModel: ObservableObject {
             if isOnRing { seatOnBand() }
         }
 
-        updateSeatState()
+        let signedDistanceAfter = hypot(position.x, position.y) - ringRadius
+        updateSeatState(crossedBand: signedDistanceBefore * signedDistanceAfter < 0)
         driveHaptics(dt: frameDt)
         maybeSleep()
     }
@@ -206,17 +220,23 @@ class MagnetModel: ObservableObject {
         return CGVector(dx: fx, dy: fy)
     }
 
-    /// Near-critical damping of the radial velocity component as the knob
-    /// nears the band. The inverse-square field is a very stiff spring there;
-    /// without this the arrival rings at ~30 Hz instead of clacking once.
+    /// Damps the radial velocity component in a thin band right at the surface.
+    /// The inverse-square field is a very stiff spring there, and without this
+    /// the arrival rings at ~30 Hz instead of clacking once.
+    ///
+    /// The band is deliberately narrow (and the cap low): at the old `d < 48`
+    /// with `cR` up to 60 — roughly 30× the free-flight friction — this bled off
+    /// the approach speed over the last 48pt, which is precisely the energy the
+    /// snap is made of. It should suppress the ringing *after* contact, not brake
+    /// the run-in.
     private func approachRadialDamping() -> CGVector {
         let r = hypot(position.x, position.y)
         guard r > 0.001 else { return .zero }
         let d = abs(r - ringRadius)
-        guard d < 48 else { return .zero }
+        guard d < 12 else { return .zero }
 
         let kLocal = 2 * fieldGain / max(d * d * d, pow(fieldSoftening, 3))
-        let cR = min(2 * (mass * kLocal).squareRoot(), 60)
+        let cR = min(2 * (mass * kLocal).squareRoot(), 15)
         let er = CGVector(dx: position.x / r, dy: position.y / r)
         let radialSpeed = velocity.dx * er.dx + velocity.dy * er.dy
         return CGVector(dx: -cR * radialSpeed * er.dx, dy: -cR * radialSpeed * er.dy)
@@ -305,7 +325,11 @@ class MagnetModel: ObservableObject {
 
     // MARK: - Seat / Release Transients
 
-    private func updateSeatState() {
+    /// - Parameter crossedBand: the knob passed through the band during this
+    ///   frame. Proximity alone is not enough now that the field accelerates the
+    ///   knob the whole way in: a fast return can travel further in one frame
+    ///   than `contactDistance` is wide and sail straight through it.
+    private func updateSeatState(crossedBand: Bool) {
         if isOnRing {
             // Seated is stable: only a deliberate drag past the escape
             // stretch unseats it — nothing bounces off on its own.
@@ -315,17 +339,29 @@ class MagnetModel: ObservableObject {
             SoundManager.shared.playSystemClick()
         } else {
             let d = abs(hypot(position.x, position.y) - ringRadius)
-            guard d < contactDistance else { return }
+            guard d < contactDistance || crossedBand else { return }
             // Don't re-latch while the finger is still holding it past the
             // escape stretch (i.e. the instant after a breakaway).
             if isDragging, abs(fingerBandStretch()) > releaseDistance { return }
 
+            // How hard it arrived — measured before `seatOnBand()` strips the
+            // radial component. A fixed-strength clack here made a lazy drift home
+            // and a full cross-screen return feel identical; this is where the
+            // "strong snap" is actually felt.
+            let rNow = hypot(position.x, position.y)
+            var impactSpeed = 0.0
+            if rNow > 0.001 {
+                let er = CGVector(dx: position.x / rNow, dy: position.y / rNow)
+                impactSpeed = abs(velocity.dx * er.dx + velocity.dy * er.dy)
+            }
+            let impact = min(impactSpeed / 900.0, 1.0)
+
             isOnRing = true
             seatOnBand() // inelastic capture: the clack absorbs the radial energy
             // Double-tap clack: full thunk plus a crisp little rebound.
-            HapticsManager.shared.playClick(intensity: 1.0, sharpness: 0.5)
+            HapticsManager.shared.playClick(intensity: 0.45 + 0.55 * impact, sharpness: 0.5)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.045) {
-                HapticsManager.shared.playClick(intensity: 0.35, sharpness: 0.85)
+                HapticsManager.shared.playClick(intensity: 0.2 + 0.3 * impact, sharpness: 0.85)
             }
             SoundManager.shared.playSystemClick()
         }
