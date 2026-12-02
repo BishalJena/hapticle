@@ -1,0 +1,73 @@
+//
+//  BubblePopPlayer.swift
+//  Hapticle
+//
+//  Plays the bundled bubble-pop sample for Bubble Wrap. A small pool of
+//  voices lets quick pops overlap instead of cutting each other off, and
+//  each pop gets a slightly different pitch so a swipe doesn't sound robotic.
+//
+
+import AVFoundation
+import AudioToolbox
+
+final class BubblePopPlayer {
+    static let shared = BubblePopPlayer()
+
+    /// Bundled sample name (Fidgets/BubbleWrap/Sounds/bubble-pop.caf).
+    static let resource = "bubble-pop"
+    /// Pitch spread for each pop, in cents either side of the original.
+    static let pitchSpread: Float = 150
+    private static let voiceCount = 6
+
+    private let engine = AVAudioEngine()
+    private var buffer: AVAudioPCMBuffer?
+    private var voices: [(player: AVAudioPlayerNode, varispeed: AVAudioUnitVarispeed)] = []
+    private var nextVoice = 0
+
+    private init() {
+        // SoundManager sets up the shared audio session (playback, mix with others).
+        _ = SoundManager.shared
+        guard let url = Bundle.main.url(forResource: Self.resource, withExtension: "caf"),
+              let file = try? AVAudioFile(forReading: url),
+              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat,
+                                            frameCapacity: AVAudioFrameCount(file.length)),
+              (try? file.read(into: buffer)) != nil
+        else { return }
+
+        self.buffer = buffer
+        for _ in 0..<Self.voiceCount {
+            let player = AVAudioPlayerNode()
+            let varispeed = AVAudioUnitVarispeed()
+            engine.attach(player)
+            engine.attach(varispeed)
+            engine.connect(player, to: varispeed, format: buffer.format)
+            engine.connect(varispeed, to: engine.mainMixerNode, format: buffer.format)
+            voices.append((player, varispeed))
+        }
+        try? engine.start()
+    }
+
+    /// Playback rate for a pop: `random` in 0...1 maps across ±`pitchSpread`
+    /// cents. Out-of-range input is clamped.
+    static func rate(random: Float) -> Float {
+        let cents = (min(max(random, 0), 1) * 2 - 1) * pitchSpread
+        return pow(2, cents / 1200)
+    }
+
+    /// Play one pop. Falls back to the system tick if the sample is missing.
+    func play(volume: Float = 1) {
+        guard let buffer, !voices.isEmpty else {
+            AudioServicesPlaySystemSound(1104)
+            return
+        }
+        if !engine.isRunning { try? engine.start() }
+
+        let voice = voices[nextVoice]
+        nextVoice = (nextVoice + 1) % voices.count
+        voice.varispeed.rate = Self.rate(random: Float.random(in: 0...1))
+        voice.player.volume = volume
+        voice.player.stop()
+        voice.player.scheduleBuffer(buffer, at: nil, options: [])
+        voice.player.play()
+    }
+}

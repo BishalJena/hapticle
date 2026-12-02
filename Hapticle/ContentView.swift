@@ -42,6 +42,8 @@ struct ContentView: View {
                     })
                 case .blob:
                     BlobView()
+                case .bubbleWrap:
+                    BubbleWrapView()
                 }
             }
             .transition(.opacity) // Smooth opacity shift between features
