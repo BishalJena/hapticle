@@ -3,10 +3,12 @@ import SwiftUI
 struct BlobView: View {
     @StateObject private var model = BlobModel()
     @Environment(\.colorScheme) private var colorScheme
-    /// Reports `true` while a blob is held, still moving, or resting on the
-    /// tiles around the menu button; `false` once every blob has settled
-    /// clear of them, so the menu can stay out of the way.
+    /// Reports `true` while a blob is held or still moving, `false` once
+    /// every blob has settled, so the menu can stay out of the way.
     var onInteractionChange: ((Bool) -> Void)? = nil
+    /// Reports whether a blob rests on the tiles around the menu button,
+    /// which keeps the menu away entirely.
+    var onMenuZoneChange: ((Bool) -> Void)? = nil
     
     var body: some View {
         GeometryReader { geo in
@@ -37,6 +39,10 @@ struct BlobView: View {
                 model.updateGridOrigin(BlobGrid.origin(for: colorScheme))
                 model.activate(in: geo.size)
                 model.updateMenuAnchor(menuAnchor(in: geo))
+                MotionManager.shared.start { [weak model] gravity, acceleration, interval in
+                    model?.updateMotion(gravity: gravity, userAcceleration: acceleration,
+                                        interval: interval)
+                }
             }
             .onChange(of: geo.size) { _, size in
                 model.updateCanvasSize(size)
@@ -45,16 +51,17 @@ struct BlobView: View {
             .onChange(of: colorScheme) { _, scheme in
                 model.updateGridOrigin(BlobGrid.origin(for: scheme))
             }
-            .onChange(of: keepsMenuHidden) { _, hidden in onInteractionChange?(hidden) }
+            .onChange(of: model.isMoving) { _, moving in onInteractionChange?(moving) }
+            .onChange(of: model.isMenuZoneOccupied) { _, occupied in onMenuZoneChange?(occupied) }
             .onDisappear {
+                MotionManager.shared.stop()
                 model.deactivate()
                 onInteractionChange?(false)
+                onMenuZoneChange?(false)
             }
         }
     }
     
-    private var keepsMenuHidden: Bool { model.isMoving || model.isMenuZoneOccupied }
-
     /// The menu button's centre in this view's coordinates. The menu is laid
     /// out full-screen (ignoring safe areas), `bottomInset` up from the bottom.
     private func menuAnchor(in geo: GeometryProxy) -> CGPoint {

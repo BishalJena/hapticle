@@ -43,7 +43,8 @@ struct ContentView: View {
                         }
                     })
                 case .blob:
-                    BlobView(onInteractionChange: blobBusyChanged)
+                    BlobView(onInteractionChange: blobMovingChanged,
+                             onMenuZoneChange: blobMenuZoneChanged)
                 }
             }
             .transition(.opacity) // Smooth opacity shift between features
@@ -117,11 +118,22 @@ struct ContentView: View {
         if !blobMenuGate.isHoldRevealed && blobMenuGate.mayShowMenu { endInteraction() }
     }
 
-    /// `busy`: a blob is held, moving, or resting on the tiles around the menu.
-    private func blobBusyChanged(_ moving: Bool) {
+    private func blobMovingChanged(_ moving: Bool) {
         blobMenuGate.fidgetMovingChanged(moving)
         guard !blobMenuGate.isHoldRevealed else { return }
         if moving {
+            triggerInteraction()
+        } else if blobMenuGate.mayShowMenu {
+            endInteraction()
+        }
+    }
+
+    /// A blob resting on the tiles around the menu button keeps the menu away,
+    /// even one revealed by holding, until those tiles are clear.
+    private func blobMenuZoneChanged(_ occupied: Bool) {
+        blobMenuGate.zoneBlockedChanged(occupied)
+        if occupied {
+            idleTracker.unpin()
             triggerInteraction()
         } else if blobMenuGate.mayShowMenu {
             endInteraction()

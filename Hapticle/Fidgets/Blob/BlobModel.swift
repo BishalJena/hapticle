@@ -69,6 +69,21 @@ final class BlobModel: ObservableObject {
         /// Spring pulling a free blob onto the centre of its nearest tile (1/s²).
         static let tileSnapSpring: CGFloat = 60
 
+        /// Tilt and shake: blobs flow like a thick liquid. Tilting pushes them
+        /// "downhill" (pt/s² per g of tilt change); shaking throws them the
+        /// opposite way to the phone's movement (pt/s² per g).
+        static let tiltStrength: CGFloat = 2600
+        static let shakeStrength: CGFloat = 2200
+        /// How quickly a held angle becomes the new "level" (s), so blobs
+        /// only flow while the phone is being tilted, not while held at an angle.
+        static let levelAdaptTime: TimeInterval = 0.8
+        /// Motion push below this (pt/s²) is ignored as hand jitter.
+        static let motionDeadZone: CGFloat = 90
+        /// Push at which the tile snap lets go completely (pt/s²).
+        static let motionSnapRelease: CGFloat = 500
+        /// How much a moving blob trails into a teardrop as it's pushed.
+        static let motionSquish: CGFloat = 0.03
+
         /// Fraction of speed kept when bouncing off a screen edge.
         static let wallRestitution: CGFloat = 0.6
         /// Minimum impact speed (pt/s) for a wall bounce to tick.
@@ -102,7 +117,7 @@ final class BlobModel: ObservableObject {
 
     /// Nothing held, nothing moving, no rumble still decaying.
     var isSettled: Bool {
-        !isDragging && settleEnergy == 0 && blobs.allSatisfy(\.isAtRest)
+        !isDragging && settleEnergy == 0 && motionPush == .zero && blobs.allSatisfy(\.isAtRest)
     }
 
     // MARK: - Private
@@ -122,6 +137,10 @@ final class BlobModel: ObservableObject {
     private var touchConsumed = false
     /// Decaying "boing" envelope for the rumble after a release.
     private var settleEnergy: CGFloat = 0
+    /// Slowly-tracked gravity: the phone's "level" for tilt purposes.
+    private var level: CGVector?
+    /// Current push from tilting/shaking the phone (pt/s², screen axes).
+    private(set) var motionPush: CGVector = .zero
 
     /// - Parameter drivesDisplayLink: pass `false` to drive `step(dt:)` manually (tests).
     init(drivesDisplayLink: Bool = true) {
@@ -156,6 +175,8 @@ final class BlobModel: ObservableObject {
         dragBlobID = nil
         touchConsumed = false
         settleEnergy = 0
+        level = nil
+        motionPush = .zero
         stopDisplayLink()
         HapticsManager.shared.stopContinuousFeedback()
     }
@@ -234,6 +255,24 @@ final class BlobModel: ObservableObject {
         if occupied != isMenuZoneOccupied { isMenuZoneOccupied = occupied }
     }
 
+    /// Feed device motion (screen axes, in g). Tilting the phone, measured
+    /// against a slowly-adapting level, and shaking it push the free blobs.
+    func updateMotion(gravity: CGVector, userAcceleration: CGVector, interval: TimeInterval) {
+        guard isActive else { return }
+        var base = level ?? gravity
+        let follow = CGFloat(1 - exp(-interval / Tuning.levelAdaptTime))
+        base = base + (gravity - base).scaled(follow)
+        level = base
+
+        let tilt = (gravity - base).scaled(Tuning.tiltStrength)
+        let shake = userAcceleration.scaled(-Tuning.shakeStrength)   // inertia: blobs lag the phone
+        let push = tilt + shake
+        let newPush = push.length < Tuning.motionDeadZone ? .zero : push
+        guard newPush != motionPush else { return }
+        motionPush = newPush
+        if motionPush != .zero { startDisplayLink() }
+    }
+
     /// Where the menu button sits, in canvas coordinates.
     func updateMenuAnchor(_ anchor: CGPoint) {
         menuZone = hasGrid ? grid.menuZone(around: anchor) : nil
@@ -264,7 +303,21 @@ final class BlobModel: ObservableObject {
     /// Free blobs drift to rest and spring any stretch back in, keeping the
     /// peanut's midpoint fixed so both ends pull together like real goo.
     private func stepFree(_ blob: inout BlobEntity, dt: CGFloat, driftDamp: CGFloat) {
-        if hasGrid {
+        if motionPush != .zero {
+            // Pushed by tilting/shaking: the tile snap eases off as the push
+            // grows, and heavy damping keeps the flow slow and syrupy.
+            let snap = max(0, 1 - motionPush.length / Tuning.motionSnapRelease)
+            var accel = motionPush
+            if hasGrid && snap > 0 {
+                let target = grid.nearestTileCenter(to: blob.center)
+                accel = accel + CGVector(dx: target.x - blob.center.x,
+                                         dy: target.y - blob.center.y).scaled(Tuning.tileSnapSpring * snap)
+            }
+            blob.velocity = (blob.velocity + accel.scaled(dt)).scaled(driftDamp)
+            blob.center = blob.center.offset(by: blob.velocity.scaled(dt))
+            // The body lags behind the push, so it stretches into a teardrop.
+            blob.stretchVelocity = blob.stretchVelocity + motionPush.scaled(-Tuning.motionSquish * dt * 60)
+        } else if hasGrid {
             // Drift while being drawn onto the centre of the nearest tile.
             let target = grid.nearestTileCenter(to: blob.center)
             let offset = CGVector(dx: target.x - blob.center.x, dy: target.y - blob.center.y)
@@ -416,7 +469,6 @@ final class BlobModel: ObservableObject {
         if !isDragged && impact > Tuning.wallTickMinSpeed {
             HapticsManager.shared.playClick(intensity: min(Double(impact) / 900, 0.5),
                                             sharpness: 0.3)
-            SoundManager.shared.playSystemClick()
         }
     }
 

@@ -60,6 +60,35 @@ struct MenuRevealGateTests {
     }
 }
 
+extension MenuRevealGateTests {
+
+    @Test func aBlobByTheMenuButtonBlocksItEvenWhenSettled() {
+        var gate = MenuRevealGate()
+        gate.zoneBlockedChanged(true)
+        #expect(!gate.mayShowMenu)
+        gate.zoneBlockedChanged(false)
+        #expect(gate.mayShowMenu)
+    }
+
+    @Test func holdingCannotRevealTheMenuOverABlockingBlob() {
+        var gate = MenuRevealGate()
+        gate.zoneBlockedChanged(true)
+        gate.touchChanged(at: 0)
+        let held = gate.checkHold(at: 5)
+        #expect(!held)
+        #expect(!gate.mayShowMenu)
+    }
+
+    @Test func aBlobArrivingByTheButtonHidesAHoldRevealedMenu() {
+        var gate = MenuRevealGate()
+        gate.touchChanged(at: 0)
+        _ = gate.checkHold(at: 3)
+        #expect(gate.mayShowMenu)
+        gate.zoneBlockedChanged(true)
+        #expect(!gate.mayShowMenu)
+    }
+}
+
 @MainActor
 struct IdleTrackerRevealTests {
 
