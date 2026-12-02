@@ -42,6 +42,16 @@
 		};
 /* End PBXCopyFilesBuildPhase section */
 
+/* Begin PBXContainerItemProxy section */
+		B10B00012FFF000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 003195DD2FF5F39900A7163E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 003195E42FF5F39900A7163E;
+			remoteInfo = Hapticle;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
 		00298BC82FFF483F00BB5186 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		003195E52FF5F39900A7163E /* Hapticle.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Hapticle.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -62,6 +72,7 @@
 		FA94BA102FFBE56E00A5B768 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		FA94BA112FFBE56E00A5B768 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		FA94BA122FFBE56E00A5B768 /* HapticleApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HapticleApp.swift; sourceTree = "<group>"; };
+		B10B00022FFF000000000001 /* HapticleTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HapticleTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -73,10 +84,22 @@
 			path = Hapticle;
 			sourceTree = "<group>";
 		};
+		B10B00032FFF000000000001 /* HapticleTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = HapticleTests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		003195E22FF5F39900A7163E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B10B00042FFF000000000001 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -91,6 +114,7 @@
 			children = (
 				00298BC82FFF483F00BB5186 /* Localizable.xcstrings */,
 				003195E72FF5F39900A7163E /* Hapticle */,
+				B10B00032FFF000000000001 /* HapticleTests */,
 				FA94B9F92FFBE56E00A5B768 /* Frameworks */,
 				003195E62FF5F39900A7163E /* Products */,
 			);
@@ -100,6 +124,7 @@
 			isa = PBXGroup;
 			children = (
 				003195E52FF5F39900A7163E /* Hapticle.app */,
+				B10B00022FFF000000000001 /* HapticleTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -226,6 +251,29 @@
 			productReference = 003195E52FF5F39900A7163E /* Hapticle.app */;
 			productType = "com.apple.product-type.application";
 		};
+		B10B00072FFF000000000001 /* HapticleTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B10B000B2FFF000000000001 /* Build configuration list for PBXNativeTarget "HapticleTests" */;
+			buildPhases = (
+				B10B00062FFF000000000001 /* Sources */,
+				B10B00042FFF000000000001 /* Frameworks */,
+				B10B00052FFF000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B10B00082FFF000000000001 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				B10B00032FFF000000000001 /* HapticleTests */,
+			);
+			name = HapticleTests;
+			packageProductDependencies = (
+			);
+			productName = HapticleTests;
+			productReference = B10B00022FFF000000000001 /* HapticleTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -238,6 +286,10 @@
 				TargetAttributes = {
 					003195E42FF5F39900A7163E = {
 						CreatedOnToolsVersion = 26.6;
+					};
+					B10B00072FFF000000000001 = {
+						CreatedOnToolsVersion = 26.6;
+						TestTargetID = 003195E42FF5F39900A7163E;
 					};
 				};
 			};
@@ -266,6 +318,7 @@
 			projectRoot = "";
 			targets = (
 				003195E42FF5F39900A7163E /* Hapticle */,
+				B10B00072FFF000000000001 /* HapticleTests */,
 			);
 		};
 /* End PBXProject section */
@@ -276,6 +329,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				00298BC92FFF483F00BB5186 /* Localizable.xcstrings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B10B00052FFF000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -308,7 +368,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B10B00062FFF000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		B10B00082FFF000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 003195E42FF5F39900A7163E /* Hapticle */;
+			targetProxy = B10B00012FFF000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		003195FD2FF5F39B00A7163E /* Debug */ = {
@@ -504,6 +579,55 @@
 			};
 			name = Release;
 		};
+		B10B00092FFF000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = DQK6W7R7J7;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.smbbcteam.HapticleTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Hapticle.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Hapticle";
+			};
+			name = Debug;
+		};
+		B10B000A2FFF000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = DQK6W7R7J7;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.smbbcteam.HapticleTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Hapticle.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Hapticle";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -521,6 +645,15 @@
 			buildConfigurations = (
 				003196042FF5F39B00A7163E /* Debug */,
 				003196052FF5F39B00A7163E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B10B000B2FFF000000000001 /* Build configuration list for PBXNativeTarget "HapticleTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B10B00092FFF000000000001 /* Debug */,
+				B10B000A2FFF000000000001 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
