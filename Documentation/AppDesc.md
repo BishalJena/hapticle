@@ -23,6 +23,9 @@ Experience the invisible pull of gravity and magnetism. Pull the steel magnet of
 ### 5. The Viscous Blob
 Stretch and deform a viscoelastic jelly mass. Feel the fluid drag resistance scale with your finger, and witness the blob divide in two with an organic bubble-burst snap.
 
+### 6. Bubble Wrap
+A full sheet of raised red bubbles. Tap one or swipe across a row and feel each bubble give a crisp pop as it goes flat. When the last one pops, the sheet re-inflates in a wave so you can start again.
+
 ---
 
 ## Features Built for Sensation

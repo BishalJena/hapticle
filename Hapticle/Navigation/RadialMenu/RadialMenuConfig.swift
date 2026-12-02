@@ -11,7 +11,7 @@ import Foundation
 import SwiftUI
 
 enum FidgetID: Int, CaseIterable, Identifiable {
-    case pen, dial, ticket, magnet, blob
+    case pen, dial, ticket, magnet, blob, bubbleWrap
     
     var id: Int { rawValue }
     
@@ -23,6 +23,7 @@ enum FidgetID: Int, CaseIterable, Identifiable {
         case .ticket: "Icon/Ticket"
         case .magnet: "Icon/Magnet"
         case .blob: "Icon/Blob"
+        case .bubbleWrap: "Icon/BubbleWrap"
         }
     }
     
@@ -34,14 +35,17 @@ enum FidgetID: Int, CaseIterable, Identifiable {
         case .ticket: "Ticket"
         case .magnet: "Magnet"
         case .blob: "Blob"
+        case .bubbleWrap: "Bubble Wrap"
         }
     }
     
     /// Angle (degrees, standard math convention: 0° = right, CCW positive) at
-    /// which this node sits on the dome. Evenly spaced every 45° across 180°,
-    /// so every node lands above the home ring: Pen=180 (left) … Blob=0 (right).
+    /// which this node sits on the dome. Evenly spaced across 180° (every 36°
+    /// for six nodes), so every node lands above the home ring:
+    /// Pen=180 (left) … Bubble Wrap=0 (right).
     var domeAngleDegrees: Double {
-        180 - Double(rawValue) * 45
+        let gaps = Double(FidgetID.allCases.count - 1)
+        return 180 - Double(rawValue) * (180 / gaps)
     }
 }
 

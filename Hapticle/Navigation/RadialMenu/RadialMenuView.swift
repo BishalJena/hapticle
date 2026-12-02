@@ -14,6 +14,10 @@ struct RadialMenuView: View {
     @Binding var isMenuVisible: Bool
     /// Fired on commit with the chosen fidget.
     var onSelect: (FidgetID) -> Void
+    /// Fired when the fan opens or closes, so a fidget can step back
+    /// behind it (Bubble Wrap hides its red sheet so the backdrop stays
+    /// the plain primary background).
+    var onOpenChange: (Bool) -> Void = { _ in }
     
     @Environment(IdleTracker.self) private var idleTracker
     
@@ -45,6 +49,7 @@ struct RadialMenuView: View {
             model.onSelect = onSelect
             breathe = true
         }
+        .onChange(of: model.isOpen) { _, open in onOpenChange(open) }
     }
     
     // MARK: Bottom scrim — grounds the menu pop-up without dimming the whole screen

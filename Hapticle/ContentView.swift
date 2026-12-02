@@ -8,6 +8,7 @@ struct ContentView: View {
     @State private var isMagnetActive = false
     @State private var blobMenuGate = MenuRevealGate()
     @State private var holdRevealTimer: Timer?
+    @State private var isMenuOpen = false
     
     @State private var idleTracker = IdleTracker()
     
@@ -45,6 +46,8 @@ struct ContentView: View {
                 case .blob:
                     BlobView(onInteractionChange: blobMovingChanged,
                              onMenuZoneChange: blobMenuZoneChanged)
+                case .bubbleWrap:
+                    BubbleWrapView(isCovered: isMenuOpen)
                 }
             }
             .transition(.opacity) // Smooth opacity shift between features
@@ -68,11 +71,15 @@ struct ContentView: View {
             )
             
             // 2. Global Bottom-Anchored Radial Selector
-            RadialMenuView(isMenuVisible: $isMenuVisible) { selectedFidget in
-                withAnimation(.spring(duration: 0.32, bounce: 0)) {
-                    activeFidget = selectedFidget
-                }
-            }
+            RadialMenuView(
+                isMenuVisible: $isMenuVisible,
+                onSelect: { selectedFidget in
+                    withAnimation(.spring(duration: 0.32, bounce: 0)) {
+                        activeFidget = selectedFidget
+                    }
+                },
+                onOpenChange: { open in isMenuOpen = open }
+            )
             .ignoresSafeArea() // 👈 Add this directly to the instance!
         }
         // 2. Inject into the environment for RadialMenuView to read
