@@ -45,8 +45,6 @@ final class BlobModel: ObservableObject {
         static let radius: CGFloat = 32
         /// Stretch at which the blob splits (HO.md `blobMitosisThreshold`).
         static let splitDistance: CGFloat = 180
-        /// Most blobs on screen at once; past this a stretch won't split.
-        static let maxCount = 12
         /// Extra touch radius around a blob that still grabs it.
         static let grabSlop: CGFloat = 20
 
@@ -178,12 +176,11 @@ final class BlobModel: ObservableObject {
     func step(dt: CFTimeInterval) {
         let dtf = CGFloat(dt)
         let driftDamp = pow(Tuning.driftDamping, dtf * 60)
-        let canSplit = blobs.count < Tuning.maxCount
 
         for i in blobs.indices {
             let isDragged = blobs[i].id == dragBlobID
             if isDragged {
-                stepDragged(&blobs[i], dt: dtf, canSplit: canSplit)
+                stepDragged(&blobs[i], dt: dtf)
             } else {
                 stepFree(&blobs[i], dt: dtf, driftDamp: driftDamp)
             }
@@ -204,7 +201,7 @@ final class BlobModel: ObservableObject {
     /// The held lobe chases the finger through viscous resistance that grows
     /// with the stretch, while the anchored end stays put. The lobe isn't kept
     /// on screen, so a pull to any edge can still reach the split distance.
-    private func stepDragged(_ blob: inout BlobEntity, dt: CGFloat, canSplit: Bool) {
+    private func stepDragged(_ blob: inout BlobEntity, dt: CGFloat) {
         let target = CGPoint(x: fingerPosition.x - grabOffset.dx,
                              y: fingerPosition.y - grabOffset.dy)
         let oldStretch = blob.stretch
@@ -216,12 +213,7 @@ final class BlobModel: ObservableObject {
         lobe.x += (target.x - lobe.x) * follow
         lobe.y += (target.y - lobe.y) * follow
 
-        var stretch = CGVector(dx: lobe.x - blob.center.x, dy: lobe.y - blob.center.y)
-        // At the blob cap the neck holds just short of snapping.
-        let maxStretch = Tuning.splitDistance * 0.98
-        if !canSplit, stretch.length > maxStretch {
-            stretch = stretch.scaled(maxStretch / stretch.length)
-        }
+        let stretch = CGVector(dx: lobe.x - blob.center.x, dy: lobe.y - blob.center.y)
         blob.stretch = stretch
         blob.stretchVelocity = (stretch - oldStretch).scaled(1 / dt)
         blob.velocity = .zero
@@ -311,7 +303,7 @@ final class BlobModel: ObservableObject {
     private func playPop() {
         HapticsManager.shared.playClick(intensity: Tuning.popIntensity,
                                         sharpness: Tuning.popSharpness)
-        SoundManager.shared.playSystemClick()
+        SoundManager.shared.playBlobPop()
     }
 
     // MARK: - Haptics

@@ -161,18 +161,19 @@ struct BlobModelTests {
         #expect(model.isSettled)
     }
 
-    @Test func doesNotSplitPastTheBlobCap() {
+    @Test func keepsSplittingWithNoBlobCap() {
         let model = makeModel()
         let columns = 4
-        model.blobs = (0..<BlobModel.Tuning.maxCount).map { i in
+        // 16 blobs: more than the old cap of 12.
+        model.blobs = (0..<16).map { i in
             BlobEntity(center: CGPoint(x: 50 + CGFloat(i % columns) * 100,
                                        y: 60 + CGFloat(i / columns) * 100))
         }
         let start = model.blobs.last!.center
         drag(model, from: start, to: CGPoint(x: start.x, y: start.y + 400), speed: 600)
 
-        #expect(model.blobs.count == BlobModel.Tuning.maxCount)
-        #expect(model.isDragging)
+        #expect(model.blobs.count == 17)
+        #expect(!model.isDragging)
     }
 
     // MARK: - Merging
