@@ -16,18 +16,21 @@ struct BlobView: View {
                 BlobBackgroundGrid(size: geo.size, colorScheme: colorScheme)
                     .allowsHitTesting(false)
                 
-                // ── 3. Soft-body jelly blobs ─────────────────────────────────
-                //  Each blob is a Verlet ring simulated in BlobModel; the view
-                //  just draws whatever perimeter the physics produces. The ring
-                //  breathes at rest and jiggles/settles when stretched, so no
-                //  procedural wobble or separate stretch connector is needed.
+                // ── 3. Blobs ─────────────────────────────────────────────────
+                //  Flat accent fill, no shadow or rim, per the Figma design:
+                //  a circle at rest, a peanut while stretched.
                 ForEach(model.blobs) { blob in
-                    JellyBlobRender(points: blob.ringPoints)
+                    BlobShape(center: blob.center,
+                              lobe: blob.lobe,
+                              radius: blob.radius,
+                              splitDistance: BlobModel.Tuning.splitDistance)
+                        .fill(Color.accent)
                 }
             }
             .contentShape(Rectangle())     // entire canvas receives touch events
             .gesture(dragGesture)
             .onAppear { model.activate(in: geo.size) }
+            .onChange(of: geo.size) { _, size in model.updateCanvasSize(size) }
             .onDisappear { model.deactivate() }
         }
     }
@@ -37,46 +40,14 @@ struct BlobView: View {
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
-                // 2. Trigger interaction on touch (dragging the jelly)
+                // Trigger interaction on touch (dragging the jelly)
                 idleTracker.userInteracted()
-                
-                // Guard against multi-touch hijack mid-drag.
-                if !model.isDragging {
-                    model.handleDragStart(at: value.startLocation)
-                } else {
-                    model.handleDragChanged(to: value.location)
-                }
+                model.touchChanged(to: value.location)
             }
             .onEnded { _ in
-                // 3. Restart AFK timer on release, even while jelly is still jiggling
+                // Restart AFK timer on release, even while jelly is still jiggling
                 idleTracker.restartTimer()
-                model.handleDragEnd()
-            }
-    }
-}
-
-// MARK: - Jelly Blob Render
-
-/// Draws one soft-body blob from its perimeter points, layering a neumorphic
-/// drop shadow, the body fill, and a soft inner rim so it reads as a glossy,
-/// slightly translucent piece of jelly rather than a flat sticker.
-private struct JellyBlobRender: View {
-    let points: [CGPoint]
-    
-    var body: some View {
-        let shape = JellyBlobShape(points: points)
-        shape
-            .fill(Color.accent)
-        // Top-left highlight → lower-right shadow gives the blob weight.
-            .shadow(color: Color.white.opacity(0.28), radius: 4, x: -2, y: -2)
-            .shadow(color: Color(red: 0.537, green: 0.141, blue: 0.141).opacity(0.50),
-                    radius: 7, x: 3, y: 4)
-        // Soft glossy rim — a faint bright edge that catches the light and
-        // sells the wet, gelatinous surface as the outline flexes.
-            .overlay {
-                shape.stroke(Color.white.opacity(0.22), lineWidth: 2)
-                    .blur(radius: 1.5)
-                    .blendMode(.plusLighter)
+                model.touchEnded()
             }
     }
 }
