@@ -25,6 +25,10 @@ class SoundManager {
     private var tearLP1: Float = 0.0               // wider lowpass (bandpass upper corner)
     private var tearLP2: Float = 0.0               // narrower lowpass (bandpass lower corner)
     private var isTearingActive = false
+
+    // MARK: - Dial notch ticks (procedural, see DialTickSynth)
+
+    private let dialTicks = DialTickSynth()
     
     // MARK: - Pen Click Synth (Procedural Percussion)
     
@@ -161,6 +165,14 @@ class SoundManager {
     func playSystemClick() {
         // SystemSoundID 1104 is the native iOS Digital Crown / selector tick click
         AudioServicesPlaySystemSound(1104)
+    }
+
+    /// Soft detent tick of the Dial, or the lower thunk at the home notch.
+    func playDialTick(intensity: Double, isHome: Bool) {
+        guard let engine = audioEngine else { return }
+        dialTicks.attachIfNeeded(to: engine, sampleRate: sampleRate)
+        if !engine.isRunning { try? engine.start() }
+        dialTicks.trigger(intensity: intensity * 0.8, isHome: isHome)
     }
     
     /// Start the continuous whirr oscillator.

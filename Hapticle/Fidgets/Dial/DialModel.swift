@@ -1,277 +1,370 @@
 import SwiftUI
 import Combine
+import QuartzCore
 
-/// Real-time physics simulator for the Neumorphic dial.
-/// Implements Newton's second rotational law, virtual spring touch coupling,
-/// sinusoidal potential energy detent wells, and real-time Hz estimation for sensory cross-fades.
-class DialModel: ObservableObject {
-    // MARK: - Published Physics States
-    @Published var rotationAngle: Double = 0.0
-    @Published var isDragging: Bool = false
-    @Published var isPressed: Bool = false
-    
-    // MARK: - Tunable Physics Parameters (Exposed to Debug View)
-    @Published var mass: Double = 2.0                     // Dial Mass (controls inertia)
-    @Published var damping: Double = 1.5                 // Damping Coefficient (friction)
-    @Published var springConstant: Double = 350.0          // Touch spring coupling constant
-    @Published var detentTorqueStrength: Double = 25.0     // Potential energy well depth
-    @Published var detentCount: Int = 24                  // Number of teeth (ticks) on the gear
-    
-    @Published var baseHapticIntensity: Double = 0.6
-    @Published var baseHapticSharpness: Double = 0.5
-    
-    // MARK: - Motion State Variables
-    var angularVelocity: Double = 0.0
-    var fingerAngle: Double = 0.0
-    var touchRadius: Double = 0.0
-    
-    private var startingFingerAngle: Double = 0.0
-    private var startingRotationAngle: Double = 0.0
-    private var wasCoupled: Bool = false
-    
+// MARK: - Feedback
+
+/// Everything the Dial makes you feel or hear. The model talks to this
+/// instead of the managers directly so tests can record what it plays.
+protocol DialFeedback: AnyObject {
+    /// The dial drops into an ordinary notch.
+    func tick(intensity: Double, sharpness: Double)
+    /// The dial drops into the home notch under the big tick.
+    func homeThunk(intensity: Double)
+}
+
+/// The real thing: one Core Haptics transient plus the procedural tick sound
+/// per notch. There is deliberately no continuous rumble or whirr, so every
+/// notch stays crisp on its own.
+final class LiveDialFeedback: DialFeedback {
+    func tick(intensity: Double, sharpness: Double) {
+        HapticsManager.shared.playClick(intensity: intensity, sharpness: sharpness)
+        SoundManager.shared.playDialTick(intensity: intensity, isHome: false)
+    }
+
+    func homeThunk(intensity: Double) {
+        HapticsManager.shared.playClick(intensity: intensity, sharpness: 0.3)
+        SoundManager.shared.playDialTick(intensity: intensity, isHome: true)
+    }
+}
+
+// MARK: - Tuning
+
+/// The knobs exposed in the debug tuning panel. `standard` is the shipped feel.
+struct DialTuning: Equatable {
+    /// How fast a flicked dial slows down (per second). Lower = longer coast.
+    var coastFriction: Double = 3.0
+    /// 0…0.9. How much the dial lingers on each notch while you drag it.
+    var notchStickiness: Double = 0.55
+    /// Strength of an ordinary notch click (0…1).
+    var clickIntensity: Double = 0.75
+    /// Crispness of an ordinary notch click (0…1). Higher = sharper tick.
+    var clickSharpness: Double = 0.8
+    /// Strength of the heavier thunk at the big (home) tick (0…1).
+    var homeIntensity: Double = 1.0
+
+    static let standard = DialTuning()
+}
+
+// MARK: - Model
+
+/// A 24-notch rotary dial with a red finger dimple.
+///
+/// While dragging, the dial follows the finger 1:1 overall but lingers on each
+/// notch and hops between them, so you see the detents as well as feel them.
+/// A flick coasts, slows down, then drops neatly into the nearest notch. Each
+/// notch gives one crisp click; the faster you turn, the slightly stronger and
+/// brighter the clicks get. When notches come faster than the Taptic Engine can
+/// play cleanly, some are skipped rather than blurred into a buzz. The home
+/// notch under the big tick gives a heavier thunk and holds the dial a little
+/// more firmly.
+final class DialModel: ObservableObject {
+
+    // MARK: Constants
+
+    static let detentCount = 24
+    static let detentStep = 2 * Double.pi / Double(detentCount)
+    /// Where the big tick and the dimple's home sit, in degrees clockwise from 12 o'clock.
+    static let homeTickDegrees = 225.0
+    /// Index of the big tick in the 24-tick ring (counting clockwise from 12 o'clock).
+    static let homeTickIndex = Int(homeTickDegrees / 15.0)
+    /// Touches closer to the centre than this don't turn the dial.
+    static let deadZoneRadius = 40.0
+    /// Releases between the dead zone and this radius get a reduced flick.
+    static let flickRampRadius = 80.0
+    /// Fastest spin a flick can start (rad/s, about 6 turns a second).
+    static let maxSpinSpeed = 40.0
+    /// Below this speed a coasting dial drops into a notch (rad/s).
+    static let captureSpeed = 2.5
+    /// Closest two notch clicks are allowed to be (s). Matches the Taptic Engine's clean limit.
+    static let minClickInterval = 0.04
+    /// Speed at which clicks reach their strongest (rad/s).
+    static let fullStrengthSpeed = 20.0
+
+    // MARK: Published state
+
+    /// Radians, clockwise. 0 means the dimple sits on the big tick.
+    @Published private(set) var rotationAngle: Double = 0
+    @Published private(set) var isDragging = false
+    /// True while the dial is being touched, coasting or settling.
+    @Published private(set) var isActive = false
+    @Published var tuning = DialTuning.standard
+
+    enum Phase: Equatable { case idle, dragging, coasting, settling }
+    private(set) var phase: Phase = .idle
+    private(set) var angularVelocity: Double = 0
+
+    // MARK: Private state
+
+    private let feedback: DialFeedback
+    private let runsOwnClock: Bool
     private var displayLink: CADisplayLink?
     private var lastFrameTimestamp: CFTimeInterval = 0
-    private var lastTriggeredDetentIndex: Int = 0
-    
-    init() {
-        // Initialize detent index based on start angle
-        lastTriggeredDetentIndex = currentDetentIndex()
+
+    /// Model time in seconds, advanced by frames and drag updates.
+    private var clock: Double = 0
+    private var lastClickTime: Double = -.infinity
+    private var lastDetentIndex = 0
+
+    /// Unwrapped finger rotation before notch stickiness is applied.
+    private var freeAngle: Double = 0
+    private var lastRawFingerAngle: Double?
+    private var lastDragTime: Double?
+    private var dragSpeed: Double = 0
+    private var settleTarget: Double = 0
+
+    init(feedback: DialFeedback = LiveDialFeedback(), runsOwnClock: Bool = true) {
+        self.feedback = feedback
+        self.runsOwnClock = runsOwnClock
     }
-    
-    // MARK: - Public Gesture Handlers
-    
-    func handleDragStarted(at point: CGPoint, dialCenter: CGPoint) {
+
+    deinit { displayLink?.invalidate() }
+
+    // MARK: Geometry helpers
+
+    /// Index of the notch the dial is currently sitting in or nearest to.
+    static func detentIndex(for angle: Double) -> Int {
+        Int((angle / detentStep).rounded())
+    }
+
+    static func isHome(_ index: Int) -> Bool {
+        index % detentCount == 0
+    }
+
+    /// Clockwise angle of a point around `center`, in radians (screen coordinates, y down).
+    static func angle(of point: CGPoint, around center: CGPoint) -> Double {
+        atan2(Double(point.y - center.y), Double(point.x - center.x))
+    }
+
+    static func wrapToPi(_ value: Double) -> Double {
+        var v = value.truncatingRemainder(dividingBy: 2 * .pi)
+        if v > .pi { v -= 2 * .pi }
+        if v < -.pi { v += 2 * .pi }
+        return v
+    }
+
+    /// Stickiness used around a given notch: the home notch holds a little more firmly.
+    func stickiness(near index: Int) -> Double {
+        let base = max(0, min(tuning.notchStickiness, 0.9))
+        return Self.isHome(index) ? min(base + 0.25, 0.9) : base
+    }
+
+    /// Maps the finger's free rotation to the dial's shown rotation. The result
+    /// lingers near each notch and hops across the gaps, yet always moves the
+    /// same way as the finger (it never runs backwards).
+    func stickyAngle(for free: Double) -> Double {
+        let n = Double(Self.detentCount)
+        let s = stickiness(near: Self.detentIndex(for: free))
+        return free - s * sin(n * free) / n
+    }
+
+    /// Inverse of `stickyAngle`, so a drag can pick the dial up wherever it is.
+    func freeAngle(for shown: Double) -> Double {
+        let n = Double(Self.detentCount)
+        var u = shown
+        for _ in 0..<12 {
+            let s = stickiness(near: Self.detentIndex(for: u))
+            let error = (u - s * sin(n * u) / n) - shown
+            let slope = max(1 - s * cos(n * u), 0.1)
+            u -= error / slope
+        }
+        return u
+    }
+
+    // MARK: Gestures
+
+    func handleDragStarted(at point: CGPoint, dialCenter: CGPoint, time: Double = CACurrentMediaTime()) {
         isDragging = true
-        isPressed = true
-        
-        let rx = point.x - dialCenter.x
-        let ry = point.y - dialCenter.y
-        touchRadius = Double(hypot(rx, ry))
-        
-        let currentAngle = calculateAngle(from: point, relativeTo: dialCenter)
-        let rInner = 40.0
-        if touchRadius >= rInner {
-            startingFingerAngle = currentAngle
-            startingRotationAngle = rotationAngle
-            fingerAngle = startingFingerAngle
-            wasCoupled = true
-        } else {
-            wasCoupled = false
-        }
-        
-        // Start simulation loop if not already running
-        startDisplayLink()
+        phase = .dragging
+        angularVelocity = 0
+        dragSpeed = 0
+        freeAngle = freeAngle(for: rotationAngle)
+        lastRawFingerAngle = nil
+        lastDragTime = time
+        setActive(true)
+        couple(to: point, center: dialCenter)
     }
-    
-    func handleDragUpdated(to point: CGPoint, dialCenter: CGPoint) {
-        let rx = point.x - dialCenter.x
-        let ry = point.y - dialCenter.y
-        touchRadius = Double(hypot(rx, ry))
-        
-        let currentFinger = calculateAngle(from: point, relativeTo: dialCenter)
-        let rInner = 40.0
-        
-        if touchRadius >= rInner {
-            if !wasCoupled {
-                // Re-anchor when exiting the deadzone to prevent snapping
-                startingFingerAngle = currentFinger
-                startingRotationAngle = rotationAngle
-                fingerAngle = startingFingerAngle
-                wasCoupled = true
-            } else {
-                var diff = currentFinger - startingFingerAngle
-                while diff > .pi { diff -= 2.0 * .pi }
-                while diff < -.pi { diff += 2.0 * .pi }
-                
-                fingerAngle = startingRotationAngle + diff
-            }
-        } else {
-            wasCoupled = false
+
+    func handleDragUpdated(to point: CGPoint, dialCenter: CGPoint, time: Double = CACurrentMediaTime()) {
+        guard isDragging else { return }
+        let dt = max(time - (lastDragTime ?? time), 0)
+        lastDragTime = time
+        clock += dt
+
+        guard let previous = lastRawFingerAngle else {
+            couple(to: point, center: dialCenter)
+            return
         }
+        guard distance(point, dialCenter) >= Self.deadZoneRadius else {
+            // Finger slid into the centre: let go of the dial until it comes back out.
+            lastRawFingerAngle = nil
+            dragSpeed = 0
+            return
+        }
+
+        let raw = Self.angle(of: point, around: dialCenter)
+        freeAngle += Self.wrapToPi(raw - previous)
+        lastRawFingerAngle = raw
+
+        let newAngle = stickyAngle(for: freeAngle)
+        if dt > 0 {
+            let instant = abs(newAngle - rotationAngle) / dt
+            dragSpeed = dragSpeed * 0.6 + instant * 0.4
+        }
+        rotationAngle = newAngle
+        processDetentCrossings(speed: dragSpeed)
     }
-    
+
     func handleDragEnded(velocity: CGSize, touchPoint: CGPoint, dialCenter: CGPoint) {
+        guard isDragging else { return }
         isDragging = false
-        isPressed = false
-        wasCoupled = false
-        
-        let rx = touchPoint.x - dialCenter.x
-        let ry = touchPoint.y - dialCenter.y
-        let r = Double(hypot(rx, ry))
-        let r2 = max(rx * rx + ry * ry, 100.0) // prevent division by zero
-        
-        let vx = Double(velocity.width)
-        let vy = Double(velocity.height)
-        
-        // Angular velocity: ω = (rx * vy - ry * vx) / r^2
-        var computedAngularVelocity = (Double(rx) * vy - Double(ry) * vx) / Double(r2)
-        
-        // Scale down the initial velocity if released inside or near the deadzone
-        let rInner = 40.0
-        let rOuter = 80.0
-        var velocityMultiplier = 1.0
-        if r < rInner {
-            velocityMultiplier = 0.0
-        } else if r < rOuter {
-            velocityMultiplier = (r - rInner) / (rOuter - rInner)
+        lastRawFingerAngle = nil
+
+        let rx = Double(touchPoint.x - dialCenter.x)
+        let ry = Double(touchPoint.y - dialCenter.y)
+        let r = hypot(rx, ry)
+        // Tangential speed of the finger turned into a spin (clockwise positive).
+        var spin = (rx * Double(velocity.height) - ry * Double(velocity.width)) / max(r * r, 100)
+
+        if r < Self.deadZoneRadius {
+            spin = 0
+        } else if r < Self.flickRampRadius {
+            spin *= (r - Self.deadZoneRadius) / (Self.flickRampRadius - Self.deadZoneRadius)
         }
-        computedAngularVelocity *= velocityMultiplier
-        
-        // Cap the maximum initial angular velocity to prevent extreme spinning
-        let maxVelocity = 40.0 // rad/s (~6.3 rev/s)
-        self.angularVelocity = min(max(computedAngularVelocity, -maxVelocity), maxVelocity)
+        angularVelocity = min(max(spin, -Self.maxSpinSpeed), Self.maxSpinSpeed)
+        phase = .coasting
+        startClockIfNeeded()
     }
-    
-    func resetPhysics() {
-        rotationAngle = 0.0
-        angularVelocity = 0.0
+
+    /// VoiceOver / accessibility: turn by whole notches.
+    func nudge(by notches: Int) {
+        guard notches != 0, !isDragging else { return }
+        let target = (Double(Self.detentIndex(for: rotationAngle) + notches)) * Self.detentStep
+        rotationAngle = target
+        angularVelocity = 0
+        phase = .idle
+        processDetentCrossings(speed: 0, allowRapid: true)
+    }
+
+    func reset() {
+        stopClock()
+        rotationAngle = 0
+        angularVelocity = 0
         isDragging = false
-        isPressed = false
-        lastTriggeredDetentIndex = 0
-        stopDisplayLink()
-        
-        HapticsManager.shared.stopContinuousFeedback()
-        SoundManager.shared.stopOscillator()
+        phase = .idle
+        lastDetentIndex = 0
+        setActive(false)
     }
-    
-    // MARK: - CADisplayLink Physics Loop
-    
-    private func startDisplayLink() {
-        guard displayLink == nil else { return }
-        lastFrameTimestamp = CACurrentMediaTime()
-        
-        let link = CADisplayLink(target: self, selector: #selector(stepPhysics))
+
+    // MARK: Simulation
+
+    /// Advance coasting/settling by `dt` seconds. Called by the display link,
+    /// or directly by tests (with `runsOwnClock: false`).
+    func step(dt rawDt: Double) {
+        let dt = min(max(rawDt, 0), 1.0 / 30.0)
+        guard dt > 0 else { return }
+        clock += dt
+
+        switch phase {
+        case .idle, .dragging:
+            return
+
+        case .coasting:
+            angularVelocity *= exp(-max(tuning.coastFriction, 0) * dt)
+            rotationAngle += angularVelocity * dt
+            processDetentCrossings(speed: abs(angularVelocity))
+
+            let nearIndex = Self.detentIndex(for: rotationAngle)
+            let capture = Self.isHome(nearIndex) ? Self.captureSpeed * 1.6 : Self.captureSpeed
+            if abs(angularVelocity) < capture {
+                // Lean towards the notch it is heading into, so it doesn't climb back.
+                let lookAhead = rotationAngle + angularVelocity * 0.05
+                settleTarget = Double(Self.detentIndex(for: lookAhead)) * Self.detentStep
+                phase = .settling
+            }
+
+        case .settling:
+            // Critically damped pull into the notch: quick, no wobble.
+            let stiffness = 500.0
+            let damping = 2 * stiffness.squareRoot()
+            let accel = stiffness * (settleTarget - rotationAngle) - damping * angularVelocity
+            angularVelocity += accel * dt
+            rotationAngle += angularVelocity * dt
+            processDetentCrossings(speed: abs(angularVelocity))
+
+            if abs(settleTarget - rotationAngle) < 0.0005 && abs(angularVelocity) < 0.02 {
+                rotationAngle = settleTarget
+                angularVelocity = 0
+                phase = .idle
+                stopClock()
+                setActive(false)
+            }
+        }
+    }
+
+    // MARK: Clicks
+
+    private func processDetentCrossings(speed: Double, allowRapid: Bool = false) {
+        let index = Self.detentIndex(for: rotationAngle)
+        guard index != lastDetentIndex else { return }
+
+        let low = min(index, lastDetentIndex + (index > lastDetentIndex ? 1 : -1))
+        let high = max(index, lastDetentIndex + (index > lastDetentIndex ? 1 : -1))
+        let passedHome = (low...high).contains { Self.isHome($0) }
+        lastDetentIndex = index
+
+        // Too soon after the last click: skip this notch instead of blurring the two.
+        guard allowRapid || clock - lastClickTime >= Self.minClickInterval else { return }
+        lastClickTime = clock
+
+        if passedHome {
+            feedback.homeThunk(intensity: max(0, min(tuning.homeIntensity, 1)))
+        } else {
+            let (intensity, sharpness) = clickStrength(speed: speed)
+            feedback.tick(intensity: intensity, sharpness: sharpness)
+        }
+    }
+
+    /// Click strength for a given turning speed: a touch stronger and brighter when fast.
+    func clickStrength(speed: Double) -> (intensity: Double, sharpness: Double) {
+        let factor = min(max(speed / Self.fullStrengthSpeed, 0), 1)
+        let intensity = tuning.clickIntensity * (0.8 + 0.2 * factor)
+        let sharpness = tuning.clickSharpness + 0.15 * factor
+        return (max(0, min(intensity, 1)), max(0, min(sharpness, 1)))
+    }
+
+    // MARK: Helpers
+
+    private func couple(to point: CGPoint, center: CGPoint) {
+        guard distance(point, center) >= Self.deadZoneRadius else { return }
+        lastRawFingerAngle = Self.angle(of: point, around: center)
+        freeAngle = freeAngle(for: rotationAngle)
+    }
+
+    private func distance(_ a: CGPoint, _ b: CGPoint) -> Double {
+        Double(hypot(a.x - b.x, a.y - b.y))
+    }
+
+    private func setActive(_ active: Bool) {
+        if isActive != active { isActive = active }
+    }
+
+    private func startClockIfNeeded() {
+        guard runsOwnClock, displayLink == nil else { return }
+        lastFrameTimestamp = 0
+        let link = CADisplayLink(target: self, selector: #selector(frame(_:)))
         link.add(to: .main, forMode: .common)
         displayLink = link
     }
-    
-    private func stopDisplayLink() {
+
+    private func stopClock() {
         displayLink?.invalidate()
         displayLink = nil
-        lastFrameTimestamp = 0
     }
-    
-    @objc private func stepPhysics(link: CADisplayLink) {
-        let currentTimestamp = link.timestamp
-        var dt = currentTimestamp - lastFrameTimestamp
-        
-        // Safety bounds for dt (avoid explosions when transitioning scenes or dropping frames)
-        if dt <= 0 || dt > 0.1 {
-            dt = 1.0 / 60.0
-        }
-        lastFrameTimestamp = currentTimestamp
-        
-        // 1. Calculate Torques (Newton's 2nd Law for Rotation: τ = I * α)
-        
-        let rInner = 40.0
-        var touchTorque = 0.0
-        var activeDamping = damping
-        
-        if isDragging {
-            if touchRadius >= rInner {
-                var diff = fingerAngle - rotationAngle
-                while diff > .pi { diff -= 2.0 * .pi }
-                while diff < -.pi { diff += 2.0 * .pi }
-                touchTorque = springConstant * diff
-            } else {
-                // In Deadzone: Temporarily act as finger-up (no spring torque)
-                // and apply heavy damping (braking) to rotation
-                activeDamping = damping * 4.0
-            }
-        }
-        
-        // Detent restoring torque (sinusoidal potential energy wells pulling to ticks)
-        let n = Double(detentCount)
-        let detentTorque = -detentTorqueStrength * sin(n * rotationAngle)
-        
-        // Friction damping torque (opposes velocity)
-        let frictionTorque = -activeDamping * angularVelocity
-        
-        // Net torque
-        let netTorque = touchTorque + detentTorque + frictionTorque
-        
-        // Moment of Inertia (disc shape: I = 0.5 * m * r^2. Let's assume normalized r=1)
-        let inertia = max(0.5 * mass, 0.01)
-        
-        // Calculate angular acceleration: α = τ / I
-        let angularAcceleration = netTorque / inertia
-        
-        // 2. Integrate motion (Euler-Cromer method)
-        angularVelocity += angularAcceleration * dt
-        rotationAngle += angularVelocity * dt
-        
-        // 3. Process Detent Crossings (Ticks)
-        let currentIndex = currentDetentIndex()
-        if currentIndex != lastTriggeredDetentIndex {
-            lastTriggeredDetentIndex = currentIndex
-            
-            // Calculate instantaneous click frequency (Hz)
-            let speed = abs(angularVelocity)
-            let f_rep = (speed * Double(detentCount)) / (2.0 * .pi)
-            
-            // Apply transient-to-continuous cross-fade factor (alpha)
-            // Discrete under 16Hz, morphs to continuous between 16Hz and 28Hz
-            let alpha = min(max((f_rep - 16.0) / 12.0, 0.0), 1.0)
-            
-            if alpha < 1.0 {
-                // Synthesize transient click with a gentler quadratic fade-out
-                let intensity = baseHapticIntensity * (1.0 - alpha * alpha)
-                HapticsManager.shared.playClick(intensity: intensity, sharpness: baseHapticSharpness)
-                SoundManager.shared.playSystemClick()
-            }
-        }
-        
-        // 4. Process Continuous Friction & Whirr modulation
-        let speed = abs(angularVelocity)
-        let f_rep = (speed * Double(detentCount)) / (2.0 * .pi)
-        let alpha = min(max((f_rep - 16.0) / 12.0, 0.0), 1.0)
-        
-        if speed > 0.05 {
-            // Modulate continuous haptic rumble (surface friction + whirr intensity)
-            // Even at slow speeds, we want a base surface friction rumble (intensity ~0.15)
-            let frictionIntensity = min((speed / 15.0) * 0.2 + 0.15, 0.4)
-            // Use sqrt(alpha) for a rapid, early fade-in of the whirr to bridge the transition zone
-            let intensity = frictionIntensity + (speed / 10.0) * sqrt(alpha) * 0.6
-            let sharpness = baseHapticSharpness + 0.4 * alpha
-            HapticsManager.shared.startContinuousFeedback(intensity: min(intensity, 1.0), sharpness: min(sharpness, 1.0))
-            
-            if alpha > 0.0 {
-                // Modulate continuous audio pitch whirr
-                let volume = Float(alpha * min(speed / 15.0, 1.0) * 0.18)
-                SoundManager.shared.startOscillator(frequency: Float(f_rep), volume: volume)
-            } else {
-                SoundManager.shared.stopOscillator()
-            }
-        } else {
-            // Mute continuous rumble instead of destroying the player immediately
-            HapticsManager.shared.startContinuousFeedback(intensity: 0.0, sharpness: 0.0)
-            SoundManager.shared.stopOscillator()
-        }
-        
-        // 5. Deactivation Check (Stop display link when dial settles in a detent well)
-        if !isDragging && abs(angularVelocity) < 0.01 {
-            // Check if settled in the potential well (close to sine zero)
-            let settledAngle = 2.0 * .pi / Double(detentCount)
-            let diffFromWell = abs(rotationAngle.truncatingRemainder(dividingBy: settledAngle))
-            if diffFromWell < 0.02 || diffFromWell > (settledAngle - 0.02) {
-                angularVelocity = 0.0
-                HapticsManager.shared.stopContinuousFeedback()
-                SoundManager.shared.stopOscillator()
-                stopDisplayLink()
-            }
-        }
-    }
-    
-    // MARK: - Private Helper Math
-    
-    private func calculateAngle(from point: CGPoint, relativeTo center: CGPoint) -> Double {
-        let dx = point.x - center.x
-        let dy = point.y - center.y
-        return atan2(dy, dx)
-    }
-    
-    private func currentDetentIndex() -> Int {
-        let angleStep = 2.0 * .pi / Double(detentCount)
-        return Int(round(rotationAngle / angleStep))
+
+    @objc private func frame(_ link: CADisplayLink) {
+        let dt = lastFrameTimestamp == 0 ? 1.0 / 60.0 : link.timestamp - lastFrameTimestamp
+        lastFrameTimestamp = link.timestamp
+        step(dt: dt)
     }
 }
