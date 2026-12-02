@@ -135,6 +135,41 @@ class HapticsManager {
         }
     }
     
+    /// Start a continuous haptic whose strength is driven entirely by
+    /// `updateContinuousFeedback`. The base event runs at full intensity and
+    /// starts at `initialLevel`, so later updates can reach anywhere in 0…1.
+    /// (`startContinuousFeedback` bakes its intensity into the base event, and
+    /// updates can only scale that down.)
+    func startScalableContinuousFeedback(initialLevel: Double, sharpness: Double) {
+        guard isEngineSupported, let engine = engine else { return }
+        if !isEngineRunning {
+            do {
+                try engine.start()
+                isEngineRunning = true
+            } catch {
+                print("Failed to restart Haptic Engine for continuous feedback: \(error)")
+                return
+            }
+        }
+        try? continuousPlayer?.stop(atTime: CHHapticTimeImmediate)
+        continuousPlayer = nil
+
+        do {
+            let event = CHHapticEvent(
+                eventType: .hapticContinuous,
+                parameters: [CHHapticEventParameter(parameterID: .hapticIntensity, value: 1),
+                             CHHapticEventParameter(parameterID: .hapticSharpness, value: Float(sharpness.clampedToUnit))],
+                relativeTime: 0, duration: 100)
+            let level = CHHapticDynamicParameter(parameterID: .hapticIntensityControl,
+                                                 value: Float(initialLevel.clampedToUnit), relativeTime: 0)
+            let pattern = try CHHapticPattern(events: [event], parameters: [level])
+            continuousPlayer = try engine.makeAdvancedPlayer(with: pattern)
+            try continuousPlayer?.start(atTime: CHHapticTimeImmediate)
+        } catch {
+            print("Failed to start continuous feedback: \(error)")
+        }
+    }
+
     func updateContinuousFeedback(intensity: Double, sharpness: Double) {
         guard isEngineSupported, let player = continuousPlayer else { return }
         let intensity = intensity.clampedToUnit

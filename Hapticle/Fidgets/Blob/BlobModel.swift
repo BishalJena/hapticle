@@ -74,6 +74,12 @@ final class BlobModel: ObservableObject {
         /// Mitosis / merge pop (HO.md §3.5 sensory blueprint).
         static let popIntensity = 0.9
         static let popSharpness = 0.2
+
+        /// Pull rumble strength at first touch and right before the split.
+        static let stretchMinIntensity = 0.15
+        static let stretchMaxIntensity = 0.85
+        /// Base sharpness of the pull rumble (soft and viscous).
+        static let stretchBaseSharpness = 0.2
     }
 
     // MARK: - Published State
@@ -131,7 +137,6 @@ final class BlobModel: ObservableObject {
         settleEnergy = 0
         stopDisplayLink()
         HapticsManager.shared.stopContinuousFeedback()
-        SoundManager.shared.stopOscillator()
     }
 
     // MARK: - Touch Entry Points
@@ -149,7 +154,6 @@ final class BlobModel: ObservableObject {
         touchConsumed = false
         guard let index = draggedIndex else { return }
         dragBlobID = nil
-        SoundManager.shared.stopOscillator()
         // Let the rumble "boing" out with the visible spring-back.
         let tension = blobs[index].stretchLength / Tuning.splitDistance
         settleEnergy = 0.2 + 0.5 * min(tension, 1)
@@ -165,8 +169,9 @@ final class BlobModel: ObservableObject {
 
         // Contact tick: soft and dull — "I've got it".
         HapticsManager.shared.playClick(intensity: 0.4, sharpness: 0.25)
-        HapticsManager.shared.startContinuousFeedback(intensity: 0.05, sharpness: 0.2)
-        SoundManager.shared.startOscillator(frequency: 80, volume: 0)
+        let feel = Self.stretchHaptic(tension: 0)
+        HapticsManager.shared.startScalableContinuousFeedback(initialLevel: feel.intensity,
+                                                              sharpness: Tuning.stretchBaseSharpness)
     }
 
     // MARK: - Simulation
@@ -297,7 +302,6 @@ final class BlobModel: ObservableObject {
         touchConsumed = true
         settleEnergy = 0
         HapticsManager.shared.stopContinuousFeedback()
-        SoundManager.shared.stopOscillator()
     }
 
     private func playPop() {
@@ -308,12 +312,20 @@ final class BlobModel: ObservableObject {
 
     // MARK: - Haptics
 
-    /// Continuous viscous rumble and squelch pitch that swell with tension.
-    private func driveStretchHaptics(tension t: Double) {
-        HapticsManager.shared.updateContinuousFeedback(intensity: 0.06 + 0.6 * t,
-                                                       sharpness: 0.1 + 0.3 * t)
-        SoundManager.shared.updateOscillator(frequency: Float(80 + 240 * t),
-                                             volume: Float(t * 0.03))
+    /// Continuous viscous rumble felt while pulling: a light hum at first
+    /// touch that grows stronger and tighter as the neck nears the split.
+    /// Haptic only — no sound until the pop.
+    static func stretchHaptic(tension: Double) -> (intensity: Double, sharpness: Double) {
+        let t = min(max(tension, 0), 1)
+        return (intensity: Tuning.stretchMinIntensity
+                    + (Tuning.stretchMaxIntensity - Tuning.stretchMinIntensity) * pow(t, 1.4),
+                sharpness: 0.3 * t)
+    }
+
+    private func driveStretchHaptics(tension: Double) {
+        let feel = Self.stretchHaptic(tension: tension)
+        HapticsManager.shared.updateContinuousFeedback(intensity: feel.intensity,
+                                                       sharpness: feel.sharpness)
     }
 
     /// After release, decay the rumble in time with the spring-back.
