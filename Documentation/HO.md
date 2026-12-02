@@ -222,19 +222,18 @@ This section maps the Figma designs to mathematical layouts, gesture bindings, a
 
 ---
 
-### 3.4 The Magnet (Field Orbitals Fidget)
+### 3.4 The Magnet (MagSafe Snap Fidget)
 
 *   **Visual Layout Details:**
-    - **Magnet Ring:** Circular track, `Diameter: 260pt`.
-    - **Fixed Nodes:** 8 circular nodes, `Diameter: 24pt`, placed every $45^\circ$ along the ring. Alternating colors indicate polar charges.
-    - **Free Puck:** Extruded circular puck, `Diameter: 48pt`, following the drag gesture with elastic lag.
+    - **MagSafe Ring:** raised neumorphic ring, centre line `Diameter: 291pt`, `stroke: 19pt`, around a recessed centre `Diameter: 272pt`.
+    - **Magnet Puck:** brushed-steel disc, `Diameter: 70pt`, with a see-through hole `Diameter: 29pt` inside a red ring (`36pt`, `3.5pt` stroke). Rests centred on the ring at radius `140pt`, starting at 3 o'clock.
 *   **Interaction & Feel:**
-    - **Elastic Spring Lag:** The puck does not lock directly to the finger coordinate; it lags behind with a springy, weighted connection, creating a sense of mass and drag.
-    - **Push-Pull Fields:** Moving around the ring, the puck experiences alternating attractive and repulsive forces from the poles. Moving near a node snaps the puck into place, while moving past opposite poles creates small bounces.
-    - **Tug Breakaway:** To break the orbital snap, the user must pull their finger away until the elastic tension overcomes the magnetic attraction, triggering a quick breakaway release.
+    - **Elastic Spring Lag:** the puck trails the finger on a weighted spring.
+    - **Slide & Breakaway:** a seated puck slides around the ring and frees itself only when the finger is pulled 48pt off the ring.
+    - **Snap Back:** released anywhere, it snaps to the nearest point on the ring in about 0.2–0.3s.
 *   **Sensory Blueprint:**
-    - **Orbit Hum:** Continuous continuous haptic. Intensity scales with magnetic force/tension.
-    - **Node Lock-on Snap:** Sharp transient haptic `intensity = 0.8`, `sharpness = 0.6`.
+    - **Pull Rumble:** smooth continuous haptic, intensity `0.12 → 0.72` as the pull builds. Haptic only.
+    - **Snap Clack:** transient `intensity 0.5–1.0` (by impact speed), `sharpness 0.55`, then a rebound at `40%` after `34ms`, with the procedural metallic clack sound.
 *   **Implementation Skeleton:**
     - View: `hapticle/Hapticle/Fidgets/Magnet/ MagnetView.swift`
     - Model: `hapticle/Hapticle/Fidgets/Magnet/MagnetModel.swift`
@@ -285,11 +284,11 @@ For developers looking to implement numerical approximations of the physical sen
     $$F_{res} = k_{elastic} \cdot y \quad (k_{elastic} \approx 2.0)$$
 *   **Perforation Snaps:** Dropping resistance by $40\%$ at intervals of $12pt$.
 
-### 5.3 Magnet Physics (Coulomb Fields)
+### 5.3 Magnet Physics (Ring Attractor)
 *   **Puck Lagrangian Spring:**
     $$\mathbf{F}_{spring} = -k_{spring} \cdot (\mathbf{P}_{puck} - \mathbf{P}_{finger})$$
-*   **Magnetic Forces (Coulomb Attraction/Repulsion):** Alternating charges $q_i \in \{-1, 1\}$:
-    $$\mathbf{F}_{mag, i} = C_{coulomb} \cdot \frac{q_{free} \cdot q_i}{\|\mathbf{P}_{puck} - \mathbf{P}_{fixed, i}\|^2 + \epsilon} \cdot \hat{\mathbf{u}}_i$$
+*   **Ring Field** (toward the nearest point on the ring, $d$ = signed distance from it):
+    $$F_{ring} = \mathrm{clamp}\left(\frac{G}{d^2 + \epsilon^2},\ F_{floor},\ F_{max}\right)$$
 
 ### 5.4 Blob Physics (Tension & Centroids)
 *   **Stretch Metric ($T$):**

@@ -140,23 +140,22 @@ The Ticket simulates the satisfying feeling of tearing a perforated cardboard ar
 
 ### 2.4 The Magnet (MagSafe & Field Physics Fidget)
 
-The Magnet simulates playing with magnets, mimicking the MagSafe ring on the back of an iPhone. It features a ring of fixed magnets and a free-floating magnet that follows the finger.
+The Magnet simulates playing with a magnet on the MagSafe ring on the back of an iPhone. A round steel magnet with a hole in the middle rests on top of a neumorphic MagSafe ring and always snaps back to it.
 
 *   **Visual Representation:**
-    *   A neumorphically styled circular puck (free magnet) and a series of recessed/extruded circular nodes arranged in a ring (fixed poles) to simulate polarity.
-    *   Visual field lines or ripple effects showing magnetic pull.
+    *   **MagSafe ring:** a raised outer ring around a recessed centre, drawn in SwiftUI from the theme colours (light and dark).
+    *   **Magnet:** a 70pt brushed-steel puck with a chamfered edge, a see-through centre hole, and a red ring around the hole. It looks the same in both themes; only its shadow changes.
+    *   At rest the magnet sits centred on the raised ring, starting at 3 o'clock.
 *   **Interaction Model:**
-    *   The user drags a free magnet near a fixed circular ring of magnets.
-    *   **Elastic Pull:** The magnet doesn't stick perfectly to the finger; it acts as if attached by an elastic spring, lagging behind to convey mass and "force".
-    *   **Snap-to-Ring:** When close to the ring, the magnet snaps to the nearest magnetic node.
-    *   **Orbiting & Push-Pull:**
-        *   If pulled with enough velocity/force, it breaks free of the snap.
-        *   If moved with low force, it orbits the ring.
-        *   The ring contains alternating poles (N/S), creating alternating push and pull forces (Coulomb's Law) as the magnet moves around it.
-*   **Haptic Design:**
-    *   Continuous hum haptic that scales with magnetic force/tension.
-    *   Transient snaps when locking onto a magnetic node.
-    *   Repulsive pushback felt via high-frequency micro-haptics when passing repulsive poles.
+    *   **Elastic Pull:** The magnet trails the finger on a spring, conveying mass.
+    *   **Slide:** Dragged gently, a seated magnet slides around the ring.
+    *   **Breakaway:** Pulling the finger well off the ring (48pt) frees it.
+    *   **Snap Back:** Let go anywhere and the magnet is pulled back in a quick, accelerating snap (about 0.2–0.3s) to the nearest point on the ring.
+    *   The menu stays hidden until the magnet has snapped home and stopped.
+*   **Haptic & Sound Design:**
+    *   **Pull rumble:** one smooth continuous haptic while dragging (no buzzing, no hum). It is light at first touch and grows as you pull toward breakaway.
+    *   **Snap clack:** a strong haptic tap plus a smaller rebound tap, with a metallic "clack" sound generated in code (`MagnetClackSynth`). It is louder for faster snaps.
+    *   **Breakaway:** a crisp tap and a soft click.
 
 #### Mid-Fi Design Reference (Magnet)
 | Light Mode | Dark Mode |
