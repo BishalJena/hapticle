@@ -3,8 +3,9 @@ import SwiftUI
 struct BlobView: View {
     @StateObject private var model = BlobModel()
     @Environment(\.colorScheme) private var colorScheme
-    /// Reports `true` while a blob is held or still moving, `false` once
-    /// every blob has settled, so the menu can stay out of the way.
+    /// Reports `true` while a blob is held, still moving, or resting on the
+    /// tiles around the menu button; `false` once every blob has settled
+    /// clear of them, so the menu can stay out of the way.
     var onInteractionChange: ((Bool) -> Void)? = nil
     
     var body: some View {
@@ -35,12 +36,16 @@ struct BlobView: View {
             .onAppear {
                 model.updateGridOrigin(BlobGrid.origin(for: colorScheme))
                 model.activate(in: geo.size)
+                model.updateMenuAnchor(menuAnchor(in: geo))
             }
-            .onChange(of: geo.size) { _, size in model.updateCanvasSize(size) }
+            .onChange(of: geo.size) { _, size in
+                model.updateCanvasSize(size)
+                model.updateMenuAnchor(menuAnchor(in: geo))
+            }
             .onChange(of: colorScheme) { _, scheme in
                 model.updateGridOrigin(BlobGrid.origin(for: scheme))
             }
-            .onChange(of: model.isMoving) { _, moving in onInteractionChange?(moving) }
+            .onChange(of: keepsMenuHidden) { _, hidden in onInteractionChange?(hidden) }
             .onDisappear {
                 model.deactivate()
                 onInteractionChange?(false)
@@ -48,6 +53,15 @@ struct BlobView: View {
         }
     }
     
+    private var keepsMenuHidden: Bool { model.isMoving || model.isMenuZoneOccupied }
+
+    /// The menu button's centre in this view's coordinates. The menu is laid
+    /// out full-screen (ignoring safe areas), `bottomInset` up from the bottom.
+    private func menuAnchor(in geo: GeometryProxy) -> CGPoint {
+        CGPoint(x: geo.size.width / 2,
+                y: geo.size.height + geo.safeAreaInsets.bottom - RadialMenuConfig.bottomInset)
+    }
+
     // MARK: - Drag Gesture
     
     private var dragGesture: some Gesture {

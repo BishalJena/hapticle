@@ -296,4 +296,39 @@ struct BlobModelTests {
         #expect(!model.isMoving)
         #expect(model.isSettled)
     }
+
+    // MARK: - Menu zone
+
+    @Test func blobRestingNearTheMenuKeepsItHiddenUntilCleared() {
+        let model = makeModel()
+        // On the 874pt test canvas the button's tile is the bottom-centre one.
+        let buttonTile = grid.tileCenter(column: 2, row: grid.fullRows - 1)
+        model.updateMenuAnchor(buttonTile)
+        #expect(!model.isMenuZoneOccupied)                      // blob starts mid-screen
+
+        let besideButton = grid.tileCenter(column: 3, row: grid.fullRows - 2)
+        model.blobs = [BlobEntity(center: besideButton)]
+        run(model, seconds: 1)
+        #expect(model.isSettled)
+        #expect(model.isMenuZoneOccupied)
+
+        // Drag it up and away; once it rests clear of the zone the menu may return.
+        drag(model, from: besideButton, to: CGPoint(x: besideButton.x, y: besideButton.y - 150),
+             speed: 400, hold: 0.2)
+        model.touchEnded()
+        run(model, seconds: 4)
+        #expect(model.isSettled)
+        #expect(!model.isMenuZoneOccupied)
+    }
+
+    @Test func blobsOutsideTheSixTilesDoNotBlockTheMenu() {
+        let model = makeModel()
+        model.updateMenuAnchor(grid.tileCenter(column: 2, row: grid.fullRows - 1))
+        model.blobs = [BlobEntity(center: grid.tileCenter(column: 0, row: grid.fullRows - 1)),
+                       BlobEntity(center: grid.tileCenter(column: 4, row: grid.fullRows - 1)),
+                       BlobEntity(center: grid.tileCenter(column: 2, row: grid.fullRows - 3))]
+        run(model, seconds: 1)
+        #expect(model.blobs.count == 3)
+        #expect(!model.isMenuZoneOccupied)
+    }
 }

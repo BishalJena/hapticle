@@ -56,4 +56,22 @@ struct BlobGrid: Equatable {
         return tileCenter(column: index(point.x, origin.x, Self.columns),
                           row: index(point.y, origin.y, fullRows))
     }
+
+    /// The six tiles around the menu button: the button's tile and its
+    /// left and right neighbours, plus the three tiles above them. Returned as
+    /// the rectangle covering those tiles. `anchor` is the button's centre in
+    /// canvas coordinates.
+    func menuZone(around anchor: CGPoint) -> CGRect {
+        let home = nearestTileCenter(to: anchor)
+        let column = Int(((home.x - origin.x - Self.tileSize / 2) / Self.step).rounded())
+        let row = Int(((home.y - origin.y - Self.tileSize / 2) / Self.step).rounded())
+        let firstColumn = min(max(column - 1, 0), max(Self.columns - 3, 0))
+        let firstRow = max(row - 1, 0)
+        let topLeft = tileCenter(column: firstColumn, row: firstRow)
+        let bottomRight = tileCenter(column: min(firstColumn + 2, Self.columns - 1), row: row)
+        return CGRect(x: topLeft.x - Self.tileSize / 2,
+                      y: topLeft.y - Self.tileSize / 2,
+                      width: bottomRight.x - topLeft.x + Self.tileSize,
+                      height: bottomRight.y - topLeft.y + Self.tileSize)
+    }
 }

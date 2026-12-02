@@ -92,6 +92,11 @@ final class BlobModel: ObservableObject {
     /// True while a blob is held or anything is still moving; the view uses
     /// it to keep the menu hidden until every blob has settled.
     @Published private(set) var isMoving = false
+    /// True while a blob sits on one of the six tiles around the menu button;
+    /// the menu stays hidden until they're clear.
+    @Published private(set) var isMenuZoneOccupied = false
+    /// Tiles around the menu button, in canvas coordinates.
+    private(set) var menuZone: CGRect?
 
     var isDragging: Bool { dragBlobID != nil }
 
@@ -225,6 +230,14 @@ final class BlobModel: ObservableObject {
     private func refreshIsMoving() {
         let moving = !isSettled
         if moving != isMoving { isMoving = moving }
+        let occupied = menuZone.map { zone in blobs.contains { zone.contains($0.center) } } ?? false
+        if occupied != isMenuZoneOccupied { isMenuZoneOccupied = occupied }
+    }
+
+    /// Where the menu button sits, in canvas coordinates.
+    func updateMenuAnchor(_ anchor: CGPoint) {
+        menuZone = hasGrid ? grid.menuZone(around: anchor) : nil
+        refreshIsMoving()
     }
 
     /// The held lobe chases the finger through viscous resistance that grows
