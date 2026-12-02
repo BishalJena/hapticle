@@ -37,6 +37,19 @@ class SoundManager {
     private var penIntensity: Float = 0.0
     private var penSharpness: Float = 0.0
     private var penIsRelease: Bool = false
+
+    // MARK: - Blob Pop (bundled bubble-pop sample)
+
+    /// Bundled sample name (Fidgets/Blob/Sounds/blob-pop.caf).
+    static let blobPopResource = "blob-pop"
+    /// Pitch spread for each pop, in cents either side of the original.
+    static let blobPopPitchSpread: Float = 150
+    /// Voices so quick splits and merges overlap instead of cutting off.
+    private static let blobPopVoiceCount = 4
+
+    private var blobPopBuffer: AVAudioPCMBuffer?
+    private var blobPopVoices: [(player: AVAudioPlayerNode, varispeed: AVAudioUnitVarispeed)] = []
+    private var nextBlobPopVoice = 0
     
     
     init() {
@@ -149,6 +162,9 @@ class SoundManager {
         
         // PEN
         setupPenNode()
+
+        // BLOB
+        setupBlobPopVoices()
         
         do {
             try engine.start()
@@ -375,5 +391,54 @@ class SoundManager {
         if let engine = audioEngine, !engine.isRunning {
             try? engine.start()
         }
+    }
+
+    // MARK: - Blob Pop
+
+    private func setupBlobPopVoices() {
+        guard let engine = audioEngine, blobPopVoices.isEmpty,
+              let url = Bundle.main.url(forResource: Self.blobPopResource, withExtension: "caf"),
+              let file = try? AVAudioFile(forReading: url),
+              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat,
+                                            frameCapacity: AVAudioFrameCount(file.length)),
+              (try? file.read(into: buffer)) != nil
+        else { return }
+
+        blobPopBuffer = buffer
+        for _ in 0..<Self.blobPopVoiceCount {
+            let player = AVAudioPlayerNode()
+            let varispeed = AVAudioUnitVarispeed()
+            engine.attach(player)
+            engine.attach(varispeed)
+            engine.connect(player, to: varispeed, format: buffer.format)
+            engine.connect(varispeed, to: engine.mainMixerNode, format: buffer.format)
+            blobPopVoices.append((player, varispeed))
+        }
+    }
+
+    /// Playback rate for a pop: `random` in 0...1 maps across
+    /// ±`blobPopPitchSpread` cents, so repeated pops don't sound identical.
+    static func blobPopRate(random: Float) -> Float {
+        let cents = (min(max(random, 0), 1) * 2 - 1) * blobPopPitchSpread
+        return pow(2, cents / 1200)
+    }
+
+    /// Play the bubble-pop sample used when blobs split or merge, at a
+    /// slightly different pitch each time. Falls back to the system tick if
+    /// the sample can't be loaded.
+    func playBlobPop(volume: Float = 1) {
+        guard let engine = audioEngine, let buffer = blobPopBuffer, !blobPopVoices.isEmpty else {
+            playSystemClick()
+            return
+        }
+        if !engine.isRunning { try? engine.start() }
+
+        let voice = blobPopVoices[nextBlobPopVoice]
+        nextBlobPopVoice = (nextBlobPopVoice + 1) % blobPopVoices.count
+        voice.varispeed.rate = Self.blobPopRate(random: Float.random(in: 0...1))
+        voice.player.volume = volume
+        voice.player.stop()
+        voice.player.scheduleBuffer(buffer, at: nil, options: [])
+        voice.player.play()
     }
 }

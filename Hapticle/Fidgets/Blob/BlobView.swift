@@ -3,7 +3,12 @@ import SwiftUI
 struct BlobView: View {
     @StateObject private var model = BlobModel()
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(IdleTracker.self) private var idleTracker
+    /// Reports `true` while a blob is held or still moving, `false` once
+    /// every blob has settled, so the menu can stay out of the way.
+    var onInteractionChange: ((Bool) -> Void)? = nil
+    /// Reports whether a blob rests on the tiles around the menu button,
+    /// which keeps the menu away entirely.
+    var onMenuZoneChange: ((Bool) -> Void)? = nil
     
     var body: some View {
         GeometryReader { geo in
@@ -13,70 +18,68 @@ struct BlobView: View {
                     .ignoresSafeArea()
                 
                 // ── 2. Neumorphic tile grid ──────────────────────────────────
-                BlobBackgroundGrid(size: geo.size, colorScheme: colorScheme)
+                BlobBackgroundGrid(grid: BlobGrid(canvasSize: geo.size,
+                                                  origin: BlobGrid.origin(for: colorScheme)))
                     .allowsHitTesting(false)
                 
-                // ── 3. Soft-body jelly blobs ─────────────────────────────────
-                //  Each blob is a Verlet ring simulated in BlobModel; the view
-                //  just draws whatever perimeter the physics produces. The ring
-                //  breathes at rest and jiggles/settles when stretched, so no
-                //  procedural wobble or separate stretch connector is needed.
+                // ── 3. Blobs ─────────────────────────────────────────────────
+                //  Flat accent fill, no shadow or rim, per the Figma design:
+                //  a circle at rest, a peanut while stretched.
                 ForEach(model.blobs) { blob in
-                    JellyBlobRender(points: blob.ringPoints)
+                    BlobShape(center: blob.center,
+                              lobe: blob.lobe,
+                              radius: blob.radius,
+                              splitDistance: BlobModel.Tuning.splitDistance)
+                        .fill(Color.accent)
                 }
             }
             .contentShape(Rectangle())     // entire canvas receives touch events
             .gesture(dragGesture)
-            .onAppear { model.activate(in: geo.size) }
-            .onDisappear { model.deactivate() }
+            .onAppear {
+                model.updateGridOrigin(BlobGrid.origin(for: colorScheme))
+                model.activate(in: geo.size)
+                model.updateMenuAnchor(menuAnchor(in: geo))
+                MotionManager.shared.start { [weak model] gravity, acceleration, interval in
+                    model?.updateMotion(gravity: gravity, userAcceleration: acceleration,
+                                        interval: interval)
+                }
+            }
+            .onChange(of: geo.size) { _, size in
+                model.updateCanvasSize(size)
+                model.updateMenuAnchor(menuAnchor(in: geo))
+            }
+            .onChange(of: colorScheme) { _, scheme in
+                model.updateGridOrigin(BlobGrid.origin(for: scheme))
+            }
+            .onChange(of: model.isMoving) { _, moving in onInteractionChange?(moving) }
+            .onChange(of: model.isMenuZoneOccupied) { _, occupied in onMenuZoneChange?(occupied) }
+            .onDisappear {
+                MotionManager.shared.stop()
+                model.deactivate()
+                onInteractionChange?(false)
+                onMenuZoneChange?(false)
+            }
         }
     }
     
+    /// The menu button's centre in this view's coordinates. The menu is laid
+    /// out full-screen (ignoring safe areas), `bottomInset` up from the bottom.
+    private func menuAnchor(in geo: GeometryProxy) -> CGPoint {
+        CGPoint(x: geo.size.width / 2,
+                y: geo.size.height + geo.safeAreaInsets.bottom - RadialMenuConfig.bottomInset)
+    }
+
     // MARK: - Drag Gesture
     
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
-                // 2. Trigger interaction on touch (dragging the jelly)
-                idleTracker.userInteracted()
-                
-                // Guard against multi-touch hijack mid-drag.
-                if !model.isDragging {
-                    model.handleDragStart(at: value.startLocation)
-                } else {
-                    model.handleDragChanged(to: value.location)
-                }
+                // The menu/idle state is handled by ContentView, which hears
+                // every touch and `onInteractionChange`.
+                model.touchChanged(to: value.location)
             }
             .onEnded { _ in
-                // 3. Restart AFK timer on release, even while jelly is still jiggling
-                idleTracker.restartTimer()
-                model.handleDragEnd()
-            }
-    }
-}
-
-// MARK: - Jelly Blob Render
-
-/// Draws one soft-body blob from its perimeter points, layering a neumorphic
-/// drop shadow, the body fill, and a soft inner rim so it reads as a glossy,
-/// slightly translucent piece of jelly rather than a flat sticker.
-private struct JellyBlobRender: View {
-    let points: [CGPoint]
-    
-    var body: some View {
-        let shape = JellyBlobShape(points: points)
-        shape
-            .fill(Color.accent)
-        // Top-left highlight → lower-right shadow gives the blob weight.
-            .shadow(color: Color.white.opacity(0.28), radius: 4, x: -2, y: -2)
-            .shadow(color: Color(red: 0.537, green: 0.141, blue: 0.141).opacity(0.50),
-                    radius: 7, x: 3, y: 4)
-        // Soft glossy rim — a faint bright edge that catches the light and
-        // sells the wet, gelatinous surface as the outline flexes.
-            .overlay {
-                shape.stroke(Color.white.opacity(0.22), lineWidth: 2)
-                    .blur(radius: 1.5)
-                    .blendMode(.plusLighter)
+                model.touchEnded()
             }
     }
 }
@@ -90,22 +93,14 @@ private struct JellyBlobRender: View {
 /// tile fill = fidgetPrimary so `.foregroundStyle()` adapts the grid to any
 /// theme automatically, with no separate SVG assets needed (per Moreno's note).
 struct BlobBackgroundGrid: View {
-    let size: CGSize
-    let colorScheme: ColorScheme
-    
-    // Grid geometry — mirrors the Figma SVG exactly.
-    private let cols: Int = 5
-    private let tileSize: CGFloat = 66
-    private let step: CGFloat = 76          // tile + 10pt gap
-    private let cornerRadius: CGFloat = 15
-    
-    private var startX: CGFloat { colorScheme == .dark ? 17 : 16 }
-    private var startY: CGFloat { colorScheme == .dark ? 17 : 15 }
-    
-    /// Compute enough rows to fill any iPhone screen height.
-    private var rows: Int {
-        Int(ceil((size.height - startY) / step)) + 2
-    }
+    let grid: BlobGrid
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var size: CGSize { grid.canvasSize }
+    private var cols: Int { BlobGrid.columns }
+    private var rows: Int { grid.drawnRows }
+    private var tileSize: CGFloat { BlobGrid.tileSize }
+    private var cornerRadius: CGFloat { BlobGrid.cornerRadius }
     
     // ── Shadow palette (from Figma filter nodes) ─────────────────────────────
     // Light: white highlight top-left, #A3B1C6 shadow bottom-right
@@ -139,10 +134,7 @@ struct BlobBackgroundGrid: View {
                         .shadow(color: shadowColor,
                                 radius: 6,
                                 x: shadowX, y: shadowY)
-                        .position(
-                            x: startX + CGFloat(col) * step + tileSize / 2,
-                            y: startY + CGFloat(row) * step + tileSize / 2
-                        )
+                        .position(grid.tileCenter(column: col, row: row))
                 }
             }
         }

@@ -14,10 +14,14 @@ final class IdleTracker {
     var isIdleAFK: Bool = false
     
     private var afkTask: Task<Void, Never>?
+    /// Set by `revealNow()`: keeps the idle state on through further touch
+    /// moves until `unpin()` (the next fresh touch).
+    private(set) var isPinned = false
     private let idleThresholdSeconds: Double = 0.75
     
     /// Called whenever ANY touch event occurs globally.
     func userInteracted() {
+        guard !isPinned else { return }
         if isIdleAFK {
             // Instantly remove the visual AFK state
             withAnimation(.easeOut(duration: 0.2)) {
@@ -42,5 +46,22 @@ final class IdleTracker {
                 }
             }
         }
+    }
+
+    /// Show the idle (menu) state immediately and keep it while the current
+    /// touch continues, e.g. after holding the screen for a few seconds.
+    func revealNow() {
+        afkTask?.cancel()
+        isPinned = true
+        if !isIdleAFK {
+            withAnimation(.easeInOut(duration: 0.3)) {
+                self.isIdleAFK = true
+            }
+        }
+    }
+
+    /// Release a `revealNow()` so the next touch hides the menu again.
+    func unpin() {
+        isPinned = false
     }
 }
