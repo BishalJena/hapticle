@@ -100,11 +100,12 @@ The Dial simulates a heavy, physical rotary dial (like a safe dial or volume kno
     *   **Leverage / Fulcrum Physics:** Rotational torque varies based on the distance of the finger from the center (fulcrum). If the finger is in the center, leverage is zero and the dial cannot be spun. The further out the finger is, the higher the leverage and the easier it is to spin.
     *   **Momentum:** Flipping the finger adds angular momentum. The dial continues spinning and slows down gradually due to simulated friction.
 *   **Haptic Design:**
-    *   Vibrations are triggered as the dial crosses angular "detents" (ticks).
-    *   Detent frequency increases with rotation speed.
+    *   One crisp transient per notch (24 notches, every 15°), with no continuous rumble underneath. Turning faster makes the clicks slightly stronger and brighter.
+    *   Clicks are at least 40ms apart. On very fast spins some notches are skipped instead of blurring into a buzz.
+    *   The big tick (about 7:30) is home: passing it gives a heavier thunk, and the dial holds there a little more firmly.
 *   **Audio Design:**
-    *   Sound pitch and volume are dynamically modulated based on the RPM (Revolutions Per Minute).
-    *   Faster RPM results in a higher pitch, mimicking a mechanical whirr or clicking ratchet.
+    *   A soft tick made in code for each notch, and a rounder thunk at home. There is no whirr or hum.
+*   **Visuals:** a fixed tick scale on a raised ring, a sunken centre, and a red finger dimple (a shallow hollow, like a hardware knob) that is the only moving part.
 
 #### Mid-Fi Design Reference (Dial)
 | Light Mode | Dark Mode |
