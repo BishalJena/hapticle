@@ -190,6 +190,25 @@ The Blob is a squishy, jelly-like creature centered on a grid background.
 
 ---
 
+### 2.6 Bubble Wrap (Pop Sheet Fidget)
+
+A full screen of bubble wrap that you pop one bubble at a time, or many at once with a swipe.
+
+*   **Visual Representation:**
+    *   A grid of raised red bubbles, 10 per row, filling the screen (28pt bubbles, 38pt apart, 16pt margins on a 402pt-wide iPhone; scaled on other widths).
+    *   A popped bubble turns into a flat, light neumorphic disc with a small red splash (two droplets) near its bottom right.
+*   **Interaction Model:**
+    *   Tap a bubble to pop it. Drag across the sheet to pop every bubble the finger passes over, even on a fast flick.
+    *   A popped bubble stays popped. When every bubble is popped, the sheet waits 0.8s, then re-inflates in a diagonal wave from the top-left.
+    *   The menu hides while a finger is down and returns 1s after lift, like the other fidgets.
+*   **Haptic Design:**
+    *   One crisp transient per touch event that pops something (`intensity = 0.85`, `sharpness = 0.95`). No continuous rumble or buzz, even on a swipe.
+    *   One soft tap (`intensity = 0.35`, `sharpness = 0.3`) when the sheet refills.
+*   **Audio Design:**
+    *   A short bubble-pop sample (`Fidgets/BubbleWrap/Sounds/bubble-pop.caf`) with up to ±150 cents of random pitch per pop, played through a 6-voice pool so quick pops overlap.
+
+---
+
 ## 3. Developer Tooling & Parameter Tuning (Debug Control Panel)
 
 To speed up the visual and physical tuning of interactive values, we introduce a dedicated developer overlay in the application interface:
