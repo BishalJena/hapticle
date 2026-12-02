@@ -8,69 +8,117 @@
 import SwiftUI
 import Combine
 
-/// Real-time physics simulator for the Magnet fidget.
+// MARK: - Feedback
+
+/// Everything the Magnet makes you feel or hear. The model talks to this
+/// instead of the managers directly so tests can record what it plays.
+protocol MagnetFeedback: AnyObject {
+    /// The puck seats on the ring. `strength` is 0…1, from how hard it hit.
+    func snapped(strength: Double)
+    /// A seated puck is pulled off the ring.
+    func brokeAway()
+    /// A free puck bounces off a screen edge. `strength` is 0…1.
+    func hitWall(strength: Double)
+    /// Start the smooth pull rumble at `intensity`.
+    func startPull(intensity: Double, sharpness: Double)
+    func updatePull(intensity: Double, sharpness: Double)
+    func stopPull()
+}
+
+/// The real thing: Core Haptics through `HapticsManager`, the procedural
+/// clack through `SoundManager`.
+final class LiveMagnetFeedback: MagnetFeedback {
+    func snapped(strength: Double) {
+        // Two-part clack: the full contact, then a crisp little rebound.
+        HapticsManager.shared.playClick(intensity: strength, sharpness: 0.55)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(MagnetClackSynth.reboundDelay)) {
+            HapticsManager.shared.playClick(intensity: strength * 0.4, sharpness: 0.85)
+        }
+        SoundManager.shared.playMagnetClack(intensity: strength)
+    }
+
+    func brokeAway() {
+        HapticsManager.shared.playClick(intensity: 0.6, sharpness: 0.9)
+        SoundManager.shared.playMagnetClack(intensity: 0.25)
+    }
+
+    func hitWall(strength: Double) {
+        HapticsManager.shared.playClick(intensity: strength, sharpness: 0.85)
+        SoundManager.shared.playMagnetClack(intensity: strength * 0.4)
+    }
+
+    func startPull(intensity: Double, sharpness: Double) {
+        HapticsManager.shared.startScalableContinuousFeedback(initialLevel: intensity, sharpness: sharpness)
+    }
+
+    func updatePull(intensity: Double, sharpness: Double) {
+        HapticsManager.shared.updateContinuousFeedback(intensity: intensity, sharpness: sharpness)
+    }
+
+    func stopPull() {
+        HapticsManager.shared.stopContinuousFeedback()
+    }
+}
+
+// MARK: - Model
+
+/// Real-time physics for the Magnet fidget: a steel puck and a MagSafe ring.
 ///
-/// The whole screen is one continuous magnetic field. The ring band is a
-/// uniformly magnetized attractor whose pull is felt everywhere — inverse
-/// square with distance from the band, overwhelming at contact, a gentle
-/// tug from across the screen — so a released magnet always glides home
-/// and clacks onto the band. The four screen bezels carry the opposite
-/// polarity and repel the magnet as it nears an edge. Sticking, strain,
-/// breakaway, and recapture are not scripted states; they emerge from the
-/// tug-of-war between the finger spring and the field. Haptics render the
-/// field itself: rumble intensity tracks local field strength (the "haptic
-/// map"), with discrete transients only for the physical clack of seating
-/// and the pop of breaking free.
+/// The ring is an attractor felt everywhere on screen: inverse square near the
+/// band, with a strong floor further out, so a released puck is pulled back in
+/// a quick, accelerating snap and seats centred on the raised ring. While
+/// seated it can be slid around the ring; pulling the finger well off the ring
+/// breaks it free. The screen edges push back so the puck never leaves.
+///
+/// Feel: one smooth haptic rumble while dragging that grows with the pull
+/// (no buzzing tick trains or hum), and a metallic clack when it seats.
 class MagnetModel: ObservableObject {
 
     // MARK: - Published Visual/Interaction State
 
-    @Published var position: CGPoint = .zero   // knob center, relative to ring center
-    @Published var isOnRing: Bool = true       // seated on the band (hysteresis; drives haptic transients + shadow)
+    @Published var position: CGPoint = .zero   // puck center, relative to ring center
+    @Published var isOnRing: Bool = true       // seated on the ring
     @Published var isDragging: Bool = false
     @Published var isPressed: Bool = false
+    /// True from the first touch until the puck has come to rest on the ring.
+    /// The menu stays hidden while this is true.
+    @Published private(set) var isActive: Bool = false
 
-    // MARK: - Tunable Physics Parameters (starting points; tune by feel)
+    // MARK: - Tunable Physics Parameters
 
     @Published var mass: Double = 0.25
     @Published var damping: Double = 1.8            // low friction so flicked orbits persist
 
-    @Published var fingerSpring: Double = 1400.0    // spring pulling the knob toward the finger while dragging
-    /// Damping while dragging, tuned near-critical for the finger spring
-    /// (c_crit = 2·√(k·m) ≈ 37) so the knob trails the finger with a smooth,
-    /// weighty lag instead of ringing around it.
+    @Published var fingerSpring: Double = 1400.0    // pulls the puck toward the finger while dragging
+    /// Near-critical for the finger spring (c_crit = 2·√(k·m) ≈ 37), so the
+    /// puck trails the finger with a smooth, weighty lag.
     @Published var dragDamping: Double = 30.0
 
+    /// Radius the puck rests at: on top of the raised MagSafe ring, where
+    /// the design places it (ring band spans 136–155pt).
     @Published var ringRadius: Double = 140.0
 
-    /// Ring field: F = fieldGain / (d² + softening²), toward the band, where
-    /// d is the signed distance from the band. Clamped to [fieldFloor, fieldMax]:
-    /// the cap keeps contact forces finite; the floor is a gameplay concession —
-    /// a real far field decays toward zero, but the toy should always bring the
-    /// magnet home in a second or two rather than strand it mid-glide.
+    /// Ring field: F = fieldGain / (d² + softening²) toward the band,
+    /// clamped to [fieldFloor, fieldMax]. The high floor makes the return a
+    /// quick snap (about 0.2–0.3s from anywhere on screen).
     @Published var fieldGain: Double = 2_200_000.0
     @Published var fieldSoftening: Double = 8.0
-    @Published var fieldFloor: Double = 450.0
+    @Published var fieldFloor: Double = 3_000.0
     @Published var fieldMax: Double = 35_000.0
 
-    /// Radius around the ring's exact center where the field fades to zero —
-    /// the direction is undefined there. Physically this is the symmetry null
-    /// of a ring magnet: an unstable equilibrium where the magnet can balance.
-    @Published var centerNullRadius: Double = 30.0
-
-    /// Seat/release hysteresis on |d| so contact transients don't chatter.
+    /// Seat hysteresis on |d| so contact doesn't chatter.
     @Published var contactDistance: Double = 10.0
-    /// How far the finger must stretch from the band before a seated knob
+    /// How far the finger must stretch from the ring before a seated puck
     /// breaks free — a deliberate pull, so nothing unseats by accident.
     @Published var releaseDistance: Double = 48.0
 
     @Published var bezelRepelDistance: Double = 32.0
     @Published var bezelRepelGain: Double = 900.0
 
-    /// Half of `MagnetView.knobDiameter`; the hard on-screen containment margin.
-    let knobRadius: Double = 28.0
+    /// Half of `MagnetView.puckDiameter`; the hard on-screen containment margin.
+    let knobRadius: Double = 35.0
 
-    // MARK: - Motion State Variables
+    // MARK: - Motion State
 
     var velocity: CGVector = .zero
     var fingerPosition: CGPoint = .zero   // absolute canvas coordinates
@@ -78,18 +126,25 @@ class MagnetModel: ObservableObject {
     private var ringCenter: CGPoint = .zero
     private var canvasSize: CGSize = .zero
 
+    private let feedback: MagnetFeedback
     private var displayLink: CADisplayLink?
     private var lastFrameTimestamp: CFTimeInterval = 0
-    private var slideDistanceSinceTick: Double = 0
+    /// Smoothed pull rumble level, so it glides instead of stepping.
+    private var pullLevel: Double = 0
+    private var isPullPlaying = false
 
-    /// The near-band field is stiff (dF/dd is huge at contact), so a single
-    /// 60 Hz Euler step can overshoot and jitter. Sub-stepping keeps the
-    /// integration stable without softening the field.
+    /// The near-band field is stiff, so each frame is split into sub-steps
+    /// to keep the integration stable without softening the field.
     private let substeps = 4
     private let maxSpeed: Double = 5000.0
 
-    init() {
-        position = CGPoint(x: ringRadius, y: 0)
+    /// Off in tests, which drive `step(dt:)` by hand.
+    private let runsOwnClock: Bool
+
+    init(feedback: MagnetFeedback = LiveMagnetFeedback(), runsOwnClock: Bool = true) {
+        self.feedback = feedback
+        self.runsOwnClock = runsOwnClock
+        position = CGPoint(x: ringRadius, y: 0)   // 3 o'clock, as in the design
     }
 
     // MARK: - Setup
@@ -100,12 +155,17 @@ class MagnetModel: ObservableObject {
         ringCenter = CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
     }
 
-    // MARK: - Public Gesture Handlers
+    // MARK: - Gesture Handlers
 
     func handleDragStarted(at point: CGPoint) {
         isDragging = true
         isPressed = true
+        isActive = true
         fingerPosition = point
+        pullLevel = targetPullTension()
+        let feel = Self.pullHaptic(tension: pullLevel)
+        feedback.startPull(intensity: feel.intensity, sharpness: feel.sharpness)
+        isPullPlaying = true
         startDisplayLink()
     }
 
@@ -116,15 +176,15 @@ class MagnetModel: ObservableObject {
     func handleDragEnded() {
         isDragging = false
         isPressed = false
-        // Momentum carries; the field takes over and brings it home.
+        // Momentum carries; the field takes over and snaps it home.
     }
 
-    // MARK: - CADisplayLink Physics Loop
+    // MARK: - Simulation
 
     private func startDisplayLink() {
-        guard displayLink == nil else { return }
+        guard runsOwnClock, displayLink == nil else { return }
         lastFrameTimestamp = CACurrentMediaTime()
-        let link = CADisplayLink(target: self, selector: #selector(stepPhysics))
+        let link = CADisplayLink(target: self, selector: #selector(displayLinkFired))
         link.add(to: .main, forMode: .common)
         displayLink = link
     }
@@ -135,11 +195,16 @@ class MagnetModel: ObservableObject {
         lastFrameTimestamp = 0
     }
 
-    @objc private func stepPhysics(link: CADisplayLink) {
+    @objc private func displayLinkFired(link: CADisplayLink) {
         var frameDt = link.timestamp - lastFrameTimestamp
         if frameDt <= 0 || frameDt > 0.1 { frameDt = 1.0 / 60.0 }
         lastFrameTimestamp = link.timestamp
+        step(dt: frameDt)
+    }
 
+    /// Advance the simulation by one frame. The display link calls it on
+    /// device; tests call it directly to drive the physics deterministically.
+    func step(dt frameDt: Double) {
         let dt = frameDt / Double(substeps)
         for _ in 0..<substeps {
             var force = ringFieldForce() + bezelRepulsionForce()
@@ -147,47 +212,41 @@ class MagnetModel: ObservableObject {
                 let fingerLocal = CGPoint(x: fingerPosition.x - ringCenter.x,
                                           y: fingerPosition.y - ringCenter.y)
                 force += CGVector(dx: fingerSpring * (fingerLocal.x - position.x),
-                                   dy: fingerSpring * (fingerLocal.y - position.y))
+                                  dy: fingerSpring * (fingerLocal.y - position.y))
             }
             let friction = isDragging ? dragDamping : damping
             force += CGVector(dx: -friction * velocity.dx, dy: -friction * velocity.dy)
             if !isOnRing { force += approachRadialDamping() }
             integrate(force: force, dt: dt)
             clampToScreen()
-            // Seated = bead on a wire: the band holds the knob exactly, so
-            // orbits are perfect circles and there is nothing left to vibrate.
+            // Seated = bead on a wire: the ring holds the puck exactly,
+            // so slides are perfect circles.
             if isOnRing { seatOnBand() }
+            updateSeatState()
         }
 
-        updateSeatState()
-        driveHaptics(dt: frameDt)
+        drivePullHaptic(dt: frameDt)
         maybeSleep()
     }
 
     // MARK: - The Field
 
-    /// Attraction toward the nearest point of the ring band, felt everywhere.
+    /// Attraction toward the nearest point of the ring, felt everywhere.
     private func ringFieldForce() -> CGVector {
         let r = hypot(position.x, position.y)
-        guard r > 0.001 else { return .zero } // exact center: symmetry null
+        // Dead centre has no nearest point; head for 3 o'clock.
+        let er = r > 0.001 ? CGVector(dx: position.x / r, dy: position.y / r) : CGVector(dx: 1, dy: 0)
 
         let d = r - ringRadius
         var magnitude = fieldGain / (d * d + fieldSoftening * fieldSoftening)
         magnitude = min(max(magnitude, fieldFloor), fieldMax)
 
-        // Fade out approaching the center null so the force direction never flips abruptly.
-        if r < centerNullRadius {
-            let t = r / centerNullRadius
-            magnitude *= t * t * (3 - 2 * t) // smoothstep
-        }
-
-        let er = CGVector(dx: position.x / r, dy: position.y / r)
         let towardBand: Double = d >= 0 ? -1 : 1
         return CGVector(dx: er.dx * magnitude * towardBand,
-                         dy: er.dy * magnitude * towardBand)
+                        dy: er.dy * magnitude * towardBand)
     }
 
-    /// The screen bezels carry the opposite polarity: always pushing back, harder the closer you get.
+    /// The screen edges push back, harder the closer the puck gets.
     private func bezelRepulsionForce() -> CGVector {
         guard canvasSize.width > 0, canvasSize.height > 0 else { return .zero }
         let absX = ringCenter.x + position.x
@@ -206,9 +265,8 @@ class MagnetModel: ObservableObject {
         return CGVector(dx: fx, dy: fy)
     }
 
-    /// Near-critical damping of the radial velocity component as the knob
-    /// nears the band. The inverse-square field is a very stiff spring there;
-    /// without this the arrival rings at ~30 Hz instead of clacking once.
+    /// Near-critical damping of radial speed close to the ring, so the arrival
+    /// lands once instead of ringing.
     private func approachRadialDamping() -> CGVector {
         let r = hypot(position.x, position.y)
         guard r > 0.001 else { return .zero }
@@ -216,25 +274,24 @@ class MagnetModel: ObservableObject {
         guard d < 48 else { return .zero }
 
         let kLocal = 2 * fieldGain / max(d * d * d, pow(fieldSoftening, 3))
-        let cR = min(2 * (mass * kLocal).squareRoot(), 60)
+        let cR = min(2 * (mass * kLocal).squareRoot(), 8)
         let er = CGVector(dx: position.x / r, dy: position.y / r)
         let radialSpeed = velocity.dx * er.dx + velocity.dy * er.dy
         return CGVector(dx: -cR * radialSpeed * er.dx, dy: -cR * radialSpeed * er.dy)
     }
 
-    /// Hard constraint while seated: project onto the band and strip the
-    /// radial velocity, keeping the tangential component for orbits.
+    /// Hard constraint while seated: project onto the ring and strip the
+    /// radial velocity, keeping the tangential part for slides.
     private func seatOnBand() {
         let r = hypot(position.x, position.y)
-        guard r > 0.001 else { return }
-        let er = CGVector(dx: position.x / r, dy: position.y / r)
+        let er = r > 0.001 ? CGVector(dx: position.x / r, dy: position.y / r) : CGVector(dx: 1, dy: 0)
         position = CGPoint(x: er.dx * ringRadius, y: er.dy * ringRadius)
         let radialSpeed = velocity.dx * er.dx + velocity.dy * er.dy
         velocity.dx -= er.dx * radialSpeed
         velocity.dy -= er.dy * radialSpeed
     }
 
-    /// Signed distance of the *finger* from the band — the escape gauge while seated.
+    /// Signed distance of the finger from the ring — the escape gauge while seated.
     private func fingerBandStretch() -> Double {
         let fx = fingerPosition.x - ringCenter.x
         let fy = fingerPosition.y - ringCenter.y
@@ -258,8 +315,7 @@ class MagnetModel: ObservableObject {
         position.y += velocity.dy * dt
     }
 
-    /// Hard backstop under the repulsion field: the knob can never actually leave the
-    /// screen, even from a hard flick that outruns the soft field above.
+    /// Hard backstop under the edge field: the puck can never leave the screen.
     private func clampToScreen() {
         guard canvasSize.width > 0, canvasSize.height > 0 else { return }
         let minX = knobRadius - ringCenter.x
@@ -298,147 +354,89 @@ class MagnetModel: ObservableObject {
         }
 
         if !isDragging, impact > 250 {
-            HapticsManager.shared.playClick(intensity: min(impact / 800, 1.0), sharpness: 0.85)
-            SoundManager.shared.playSystemClick()
+            feedback.hitWall(strength: min(impact / 800, 1.0))
         }
     }
 
-    // MARK: - Seat / Release Transients
+    // MARK: - Seat / Release
+
+    /// How hard a snap feels and sounds, from the radial speed at contact.
+    /// A gentle seat is still a clear clack; a fast snap is a full one.
+    static func snapStrength(impactSpeed: Double) -> Double {
+        min(0.5 + max(impactSpeed, 0) / 3000, 1.0)
+    }
 
     private func updateSeatState() {
         if isOnRing {
-            // Seated is stable: only a deliberate drag past the escape
-            // stretch unseats it — nothing bounces off on its own.
+            // Only a deliberate pull past the escape stretch unseats it.
             guard isDragging, abs(fingerBandStretch()) > releaseDistance else { return }
             isOnRing = false
-            HapticsManager.shared.playClick(intensity: 0.85, sharpness: 1.0)
-            SoundManager.shared.playSystemClick()
+            feedback.brokeAway()
         } else {
-            let d = abs(hypot(position.x, position.y) - ringRadius)
-            guard d < contactDistance else { return }
-            // Don't re-latch while the finger is still holding it past the
-            // escape stretch (i.e. the instant after a breakaway).
+            let r = hypot(position.x, position.y)
+            guard abs(r - ringRadius) < contactDistance else { return }
+            // Don't re-latch while the finger still holds it past the stretch.
             if isDragging, abs(fingerBandStretch()) > releaseDistance { return }
 
+            let er = r > 0.001 ? CGVector(dx: position.x / r, dy: position.y / r) : CGVector(dx: 1, dy: 0)
+            let impactSpeed = abs(velocity.dx * er.dx + velocity.dy * er.dy)
             isOnRing = true
             seatOnBand() // inelastic capture: the clack absorbs the radial energy
-            // Double-tap clack: full thunk plus a crisp little rebound.
-            HapticsManager.shared.playClick(intensity: 1.0, sharpness: 0.5)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.045) {
-                HapticsManager.shared.playClick(intensity: 0.35, sharpness: 0.85)
-            }
-            SoundManager.shared.playSystemClick()
+            feedback.snapped(strength: Self.snapStrength(impactSpeed: impactSpeed))
         }
     }
 
-    // MARK: - Continuous Haptics (the field map)
+    // MARK: - Pull Haptic
 
-    /// The Taptic Engine speaks clearest in transients, so every physical
-    /// quantity is voiced primarily as a tick train — slide ripple on the band,
-    /// Geiger-style crackle whose *rate* encodes field strength off it, and a
-    /// creak ramp before breakaway — with the continuous rumble demoted to a
-    /// supporting layer underneath.
-    private func driveHaptics(dt: Double) {
-        let speed = hypot(velocity.dx, velocity.dy)
+    /// Smooth rumble felt while dragging: a light hum at first touch that
+    /// grows stronger and a little tighter as the pull builds. Haptic only.
+    static func pullHaptic(tension: Double) -> (intensity: Double, sharpness: Double) {
+        let t = min(max(tension, 0), 1)
+        return (intensity: 0.12 + 0.6 * pow(t, 1.4),
+                sharpness: 0.15 + 0.3 * t)
+    }
 
+    /// 0…1. Seated: how far the finger has stretched toward breaking free.
+    /// Free: how strongly the ring is pulling at the puck.
+    private func targetPullTension() -> Double {
         if isOnRing {
-            // Polarity-ripple ticks: one per ~14pt of arc, blurring into a
-            // buzz at fast orbits.
-            slideDistanceSinceTick += speed * dt
-            if speed > 8, slideDistanceSinceTick >= 14 {
-                slideDistanceSinceTick = 0
-                HapticsManager.shared.playClick(intensity: min(0.12 + speed / 1500, 0.4),
-                                                sharpness: 0.7)
-            }
-
-            let slideIntensity = speed > 8 ? min(speed / 700.0, 1.0) * 0.5 : 0
-
-            // Peel-off strain: the knob is pinned to the band, so the tension
-            // you feel is how far the *finger* has stretched from it.
-            var strainIntensity = 0.0
-            var strainSharpness = 0.0
-            if isDragging {
-                let stretch = min(abs(fingerBandStretch()) / max(releaseDistance, 1), 1.0)
-                if stretch > 0.12 {
-                    strainIntensity = 0.1 + 0.5 * stretch
-                    strainSharpness = 0.3 + 0.45 * stretch
-                    // Creak: tearing ticks accelerating toward the escape threshold.
-                    if Double.random(in: 0...1) < 25 * stretch * stretch * dt {
-                        HapticsManager.shared.playClick(intensity: 0.2 + 0.3 * stretch,
-                                                        sharpness: 0.85)
-                    }
-                }
-            }
-
-            guard slideIntensity > 0 || strainIntensity > 0 else {
-                HapticsManager.shared.stopContinuousFeedback()
-                SoundManager.shared.stopOscillator()
-                return
-            }
-            if strainIntensity >= slideIntensity {
-                HapticsManager.shared.startContinuousFeedback(intensity: strainIntensity,
-                                                              sharpness: strainSharpness)
-                SoundManager.shared.startOscillator(frequency: Float(70 + strainIntensity * 100),
-                                                    volume: Float(strainIntensity * 0.04))
-            } else {
-                HapticsManager.shared.startContinuousFeedback(intensity: slideIntensity, sharpness: 0.5)
-                SoundManager.shared.startOscillator(frequency: Float(40 + speed * 0.12),
-                                                    volume: Float(slideIntensity * 0.05))
-            }
-            return
+            return min(abs(fingerBandStretch()) / max(releaseDistance, 1), 1)
         }
-
-        guard isDragging || speed > 8 else {
-            HapticsManager.shared.stopContinuousFeedback()
-            SoundManager.shared.stopOscillator()
-            return
-        }
-
-        let field = ringFieldForce() + bezelRepulsionForce()
-        let strength = min(hypot(field.dx, field.dy) / fieldMax, 1.0)
-        let perceived = pow(strength, 0.4) // perceptual curve: keep the faint far field feelable
-
-        // Geiger-counter crackle: tick *rate* encodes field strength — countable
-        // and far more legible than rumble amplitude.
-        let crackleRate = 2.0 + 33.0 * pow(perceived, 0.6)
-        if Double.random(in: 0...1) < crackleRate * dt {
-            HapticsManager.shared.playClick(intensity: 0.1 + 0.3 * perceived,
-                                            sharpness: 0.5 + 0.4 * perceived)
-        }
-
-        let intensity = 0.1 + 0.7 * perceived
-        let sharpness = 0.25 + 0.45 * perceived
-        HapticsManager.shared.startContinuousFeedback(intensity: intensity, sharpness: sharpness)
-        SoundManager.shared.startOscillator(frequency: Float(55 + perceived * 90),
-                                            volume: Float(intensity * 0.04))
+        let field = ringFieldForce()
+        return pow(min(hypot(field.dx, field.dy) / fieldMax, 1), 0.5)
     }
 
-    // MARK: - Deactivation
+    private func drivePullHaptic(dt: Double) {
+        guard isPullPlaying else { return }
+        // Follow the pull while held; fade out quickly once let go.
+        let target = isDragging ? targetPullTension() : 0
+        let rate = isDragging ? 18.0 : 14.0
+        pullLevel += (target - pullLevel) * (1 - exp(-rate * dt))
+
+        if !isDragging, pullLevel < 0.02 {
+            feedback.stopPull()
+            isPullPlaying = false
+            return
+        }
+        let feel = Self.pullHaptic(tension: pullLevel)
+        let fadeOut = isDragging ? 1 : min(pullLevel / 0.2, 1)
+        feedback.updatePull(intensity: feel.intensity * fadeOut, sharpness: feel.sharpness)
+    }
+
+    // MARK: - Rest
 
     private func maybeSleep() {
-        guard !isDragging else { return }
-        let speed = hypot(velocity.dx, velocity.dy)
-        guard speed < 2 else { return }
+        guard !isDragging, isOnRing else { return }
+        guard hypot(velocity.dx, velocity.dy) < 2 else { return }
 
-        let r = hypot(position.x, position.y)
-        let d = abs(r - ringRadius)
-
-        if isOnRing, d < 1.0 {
-            // Seat exactly on the band.
-            if r > 0.001 {
-                let scale = ringRadius / r
-                position = CGPoint(x: position.x * scale, y: position.y * scale)
-            }
-        } else if r < 2.0 {
-            // Balanced on the center null — an equilibrium too; let it rest.
-        } else {
-            return // still gliding home; keep simulating
-        }
-
+        seatOnBand()
         velocity = .zero
-        HapticsManager.shared.stopContinuousFeedback()
-        SoundManager.shared.stopOscillator()
+        if isPullPlaying {
+            feedback.stopPull()
+            isPullPlaying = false
+        }
         stopDisplayLink()
+        isActive = false
     }
 }
 
