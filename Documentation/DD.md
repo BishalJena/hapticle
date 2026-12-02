@@ -195,17 +195,19 @@ The Blob is a squishy, jelly-like creature centered on a grid background.
 A full screen of bubble wrap that you pop one bubble at a time, or many at once with a swipe.
 
 *   **Visual Representation:**
-    *   A grid of raised red bubbles, 10 per row, filling the screen (28pt bubbles, 38pt apart, 16pt margins on a 402pt-wide iPhone; scaled on other widths).
+    *   A grid of raised red bubbles, 8 per row, filling the screen with 16pt side margins. Bubbles keep the mock's 28:38 size-to-spacing ratio (about 35pt bubbles on a 402pt-wide iPhone).
     *   A popped bubble turns into a flat, light neumorphic disc with a small red splash (two droplets) near its bottom right.
 *   **Interaction Model:**
     *   Tap a bubble to pop it. Drag across the sheet to pop every bubble the finger passes over, even on a fast flick.
     *   A popped bubble stays popped. When every bubble is popped, the sheet waits 0.8s, then re-inflates in a diagonal wave from the top-left.
     *   The menu hides while a finger is down and returns 1s after lift, like the other fidgets.
+*   **Shadows:** crisp, low-blur neumorphism (1.5pt blur, 1–2pt offsets); dark mode keeps the highlight very faint so popped bubbles don't glow.
 *   **Haptic Design:**
     *   One crisp transient per touch event that pops something (`intensity = 0.85`, `sharpness = 0.95`). No continuous rumble or buzz, even on a swipe.
     *   One soft tap (`intensity = 0.35`, `sharpness = 0.3`) when the sheet refills.
 *   **Audio Design:**
     *   A short bubble-pop sample (`Fidgets/BubbleWrap/Sounds/bubble-pop.caf`) with up to ±150 cents of random pitch per pop, played through a 6-voice pool so quick pops overlap.
+    *   When a swipe pops several bubbles in one event, a short crackle of up to 4 pops plays 18–32ms apart, each slightly quieter.
 
 ---
 

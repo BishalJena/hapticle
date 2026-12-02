@@ -3,6 +3,7 @@ import Foundation
 import CoreGraphics
 import AVFoundation
 import UIKit
+import SwiftUI
 @testable import Hapticle
 
 /// Records pops and refills instead of tapping a phone.
@@ -32,20 +33,24 @@ private let screen = CGSize(width: 402, height: 760)
 @MainActor
 struct BubbleGridTests {
 
-    @Test func matchesTheFigmaMockOnA402ptScreen() {
+    @Test func keepsTheMockProportionsOnA402ptScreen() {
         let grid = BubbleGrid(size: screen)
-        #expect(abs(grid.diameter - 28) < 0.001)
-        #expect(abs(grid.pitch - 38) < 0.001)
-        #expect(abs(grid.firstCenter.x - 30) < 0.001)       // 16pt margin + radius
+        // 7 gaps + 1 bubble span the 370pt between the 16pt margins.
+        #expect(abs(grid.pitch / grid.diameter - 38.0 / 28.0) < 0.001)
+        #expect(abs(grid.pitch * 7 + grid.diameter - 370) < 0.001)
+        #expect(abs(grid.firstCenter.x - (16 + grid.radius)) < 0.001)
         let lastInRow = grid.center(of: BubbleGrid.columns - 1)
-        #expect(abs(lastInRow.x - (402 - 30)) < 0.001)       // same margin on the right
+        #expect(abs(lastInRow.x - (402 - 16 - grid.radius)) < 0.001)
+        #expect(grid.diameter > 34 && grid.diameter < 36)    // ~35pt bubbles
     }
 
-    @Test func fillsTheScreenTenPerRow() {
+    @Test func fillsTheScreenEightPerRow() {
         let grid = BubbleGrid(size: screen)
-        #expect(BubbleGrid.columns == 10)
-        #expect(grid.rows == 19)                             // (760 - 32 - 28) / 38 + 1
-        #expect(grid.count == 190)
+        #expect(BubbleGrid.columns == 8)
+        let expectedRows = Int((760 - 32 - grid.diameter) / grid.pitch) + 1
+        #expect(grid.rows == expectedRows)
+        #expect(grid.rows >= 14)
+        #expect(grid.count == grid.rows * 8)
         let top = grid.center(of: 0).y - grid.radius
         let bottom = grid.center(of: grid.count - 1).y + grid.radius
         #expect(top >= 0 && bottom <= screen.height)
@@ -54,7 +59,7 @@ struct BubbleGridTests {
 
     @Test func scalesToNarrowerPhones() {
         let grid = BubbleGrid(size: CGSize(width: 375, height: 700))
-        #expect(grid.diameter < 28)
+        #expect(grid.diameter < BubbleGrid(size: screen).diameter)
         #expect(abs(grid.pitch / grid.diameter - 38.0 / 28.0) < 0.001)
         let last = grid.center(of: BubbleGrid.columns - 1)
         #expect(last.x + grid.radius <= 375)
@@ -69,7 +74,7 @@ struct BubbleGridTests {
 
     @Test func findsTheBubbleUnderAFinger() {
         let grid = BubbleGrid(size: screen)
-        let target = 23                                      // row 2, column 3
+        let target = 19                                      // row 2, column 3
         let c = grid.center(of: target)
         #expect(grid.index(at: c) == target)
         #expect(grid.index(at: CGPoint(x: c.x + grid.radius + 2, y: c.y)) == target)
@@ -77,7 +82,7 @@ struct BubbleGridTests {
 
     @Test func gapsBetweenBubblesPopNothing() {
         let grid = BubbleGrid(size: screen)
-        let a = grid.center(of: 0), b = grid.center(of: 11)
+        let a = grid.center(of: 0), b = grid.center(of: 9)
         let between = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
         #expect(grid.index(at: between) == nil)
         #expect(grid.index(at: CGPoint(x: 2, y: 2)) == nil)
@@ -86,15 +91,15 @@ struct BubbleGridTests {
     @Test func aFastSwipeCatchesEveryBubbleItCrosses() {
         let grid = BubbleGrid(size: screen)
         // One big jump across a whole row, as a quick flick might report.
-        let path = grid.indices(from: grid.center(of: 40), to: grid.center(of: 49))
-        #expect(path == Array(40...49))
+        let path = grid.indices(from: grid.center(of: 40), to: grid.center(of: 47))
+        #expect(path == Array(40...47))
     }
 
     @Test func refillRunsAsAWaveFromTheTopLeft() {
         let grid = BubbleGrid(size: screen)
         #expect(grid.refillDelay(for: 0) == 0)
         #expect(grid.refillDelay(for: 1) > 0)
-        #expect(grid.refillDelay(for: 1) == grid.refillDelay(for: 10))  // same diagonal
+        #expect(grid.refillDelay(for: 1) == grid.refillDelay(for: 8))   // same diagonal
         #expect(grid.refillDelay(for: grid.count - 1) > grid.refillDelay(for: 1))
     }
 }
@@ -138,13 +143,13 @@ struct BubbleWrapModelTests {
     @Test func swipePopsEveryBubbleItPasses() {
         let (model, feedback, _) = makeModel()
         let g = model.grid
-        model.touchBegan(at: g.center(of: 20))
-        model.touchMoved(to: g.center(of: 22))
-        model.touchMoved(to: g.center(of: 29))
+        model.touchBegan(at: g.center(of: 16))
+        model.touchMoved(to: g.center(of: 18))
+        model.touchMoved(to: g.center(of: 23))
         model.touchEnded()
-        #expect(model.popped == Set(20...29))
+        #expect(model.popped == Set(16...23))
         // One pop per touch event, never one per bubble, so it can't buzz.
-        #expect(feedback.pops == [1, 2, 7])
+        #expect(feedback.pops == [1, 2, 5])
     }
 
     @Test func touchingTheGapPopsNothing() {
@@ -179,7 +184,7 @@ struct BubbleWrapModelTests {
     @Test func noRefillWhileBubblesRemain() {
         let (model, _, scheduler) = makeModel()
         model.touchBegan(at: model.grid.center(of: 0))
-        model.touchMoved(to: model.grid.center(of: 9))
+        model.touchMoved(to: model.grid.center(of: 7))
         model.touchEnded()
         #expect(scheduler.pending.isEmpty)
         #expect(model.refillCount == 0)
@@ -240,5 +245,48 @@ struct BubbleWrapMenuTests {
 
     @Test func menuIconIsInTheAssetCatalog() {
         #expect(UIImage(named: FidgetID.bubbleWrap.assetName) != nil)
+    }
+}
+
+@MainActor
+struct BubbleShadowTests {
+
+    @Test func shadowsStayCrispNotHazy() {
+        // Small blur and offset on a 28pt bubble keep the edges sharp.
+        #expect(BubbleShadow.raisedBlur <= 2)
+        #expect(BubbleShadow.poppedBlur <= 2)
+        #expect(BubbleShadow.raisedOffset.width <= 2 && BubbleShadow.raisedOffset.height <= 2)
+        #expect(BubbleShadow.poppedOffset <= 2)
+    }
+
+    @Test func darkModeHighlightDoesNotGlow() {
+        #expect(BubbleShadow.highlightOpacity(.dark) <= 0.2)
+        #expect(BubbleShadow.sheenOpacity(.dark) <= 0.1)
+        #expect(BubbleShadow.highlightOpacity(.light) > BubbleShadow.highlightOpacity(.dark))
+    }
+}
+
+@MainActor
+struct BubbleBurstTests {
+
+    @Test func singlePopIsOneSound() {
+        #expect(BubblePopPlayer.burstOffsets(count: 1) == [0])
+        #expect(BubblePopPlayer.burstOffsets(count: 0).isEmpty)
+    }
+
+    @Test func swipeCrackleIsCappedAndQuick() {
+        let offsets = BubblePopPlayer.burstOffsets(count: 9, random: { 1 })
+        #expect(offsets.count == BubblePopPlayer.maxBurstPops)
+        #expect(offsets.first == 0)
+        // Strictly rising, and the whole crackle is over in about a tenth of a second.
+        for (a, b) in zip(offsets, offsets.dropFirst()) { #expect(b > a) }
+        #expect(offsets.last! <= BubblePopPlayer.burstSpacing.upperBound * 3 + 0.0001)
+    }
+
+    @Test func burstGapsStayInRange() {
+        let tight = BubblePopPlayer.burstOffsets(count: 3, random: { 0 })
+        #expect(abs(tight[1] - BubblePopPlayer.burstSpacing.lowerBound) < 0.0001)
+        let wild = BubblePopPlayer.burstOffsets(count: 2, random: { 5 })
+        #expect(abs(wild[1] - BubblePopPlayer.burstSpacing.upperBound) < 0.0001)
     }
 }

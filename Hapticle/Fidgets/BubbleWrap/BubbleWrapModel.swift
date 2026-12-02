@@ -37,7 +37,12 @@ struct DeviceBubbleWrapFeedback: BubbleWrapFeedback {
     func pop(count: Int) {
         HapticsManager.shared.playClick(intensity: BubbleWrapConfig.popIntensity,
                                         sharpness: BubbleWrapConfig.popSharpness)
-        BubblePopPlayer.shared.play(volume: count > 1 ? 1 : 0.85)
+        // One haptic per event (never a buzz); the sound crackles on a swipe.
+        if count > 1 {
+            BubblePopPlayer.shared.playBurst(count: count)
+        } else {
+            BubblePopPlayer.shared.play(volume: 0.9)
+        }
     }
 
     func refill() {

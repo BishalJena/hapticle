@@ -54,6 +54,42 @@ final class BubblePopPlayer {
         return pow(2, cents / 1200)
     }
 
+    /// Most pops a single burst plays, so a long swipe crackles instead of
+    /// stacking into a wall of noise.
+    static let maxBurstPops = 4
+    /// Gap between pops in a burst, in seconds.
+    static let burstSpacing: ClosedRange<Double> = 0.018...0.032
+
+    /// Start times for a burst of `count` pops: the first plays now, the rest
+    /// follow a few tens of milliseconds apart, like a handful of bubbles
+    /// giving way under a squeeze. `random` supplies 0...1 values for the gaps.
+    static func burstOffsets(count: Int, random: () -> Double = { .random(in: 0...1) }) -> [TimeInterval] {
+        let pops = min(max(count, 0), maxBurstPops)
+        guard pops > 0 else { return [] }
+        var offsets: [TimeInterval] = [0]
+        let span = burstSpacing.upperBound - burstSpacing.lowerBound
+        for _ in 1..<pops {
+            let gap = burstSpacing.lowerBound + span * min(max(random(), 0), 1)
+            offsets.append(offsets[offsets.count - 1] + gap)
+        }
+        return offsets
+    }
+
+    /// Several bubbles popped together (a swipe): a quick crackle of pops,
+    /// each a little quieter and at its own pitch.
+    func playBurst(count: Int) {
+        for (i, offset) in Self.burstOffsets(count: count).enumerated() {
+            let volume = Float(1.0 - 0.12 * Double(i))
+            if offset == 0 {
+                play(volume: volume)
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + offset) { [weak self] in
+                    self?.play(volume: volume)
+                }
+            }
+        }
+    }
+
     /// Play one pop. Falls back to the system tick if the sample is missing.
     func play(volume: Float = 1) {
         guard let buffer, !voices.isEmpty else {

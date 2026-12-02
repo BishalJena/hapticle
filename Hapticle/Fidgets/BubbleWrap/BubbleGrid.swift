@@ -10,10 +10,10 @@
 import CoreGraphics
 
 struct BubbleGrid: Equatable {
-    /// Bubbles per row, as in the Figma mock.
-    static let columns = 10
-    /// Figma measurements on a 402pt-wide iPhone: 28pt bubbles, 38pt apart,
-    /// 16pt from each edge. Other widths scale all three together.
+    /// Bubbles per row (Beatrice's call: 8, bigger than the 10 in the mock).
+    static let columns = 8
+    /// The Figma mock's proportions: a bubble is 28/38 of its pitch, and the
+    /// sheet sits 16pt from each edge. Bubble size follows from the width.
     static let designDiameter: CGFloat = 28
     static let designPitch: CGFloat = 38
     static let designMargin: CGFloat = 16
@@ -29,12 +29,12 @@ struct BubbleGrid: Equatable {
 
     init(size: CGSize) {
         self.size = size
+        let margin = Self.designMargin
         let designWidth = Self.designPitch * CGFloat(Self.columns - 1) + Self.designDiameter
-        let scale = max(0, size.width - 2 * Self.designMargin) / designWidth
+        let scale = max(0, size.width - 2 * margin) / designWidth
         diameter = Self.designDiameter * scale
         pitch = Self.designPitch * scale
 
-        let margin = Self.designMargin * scale
         let usableHeight = size.height - 2 * margin - diameter
         rows = (pitch > 0 && usableHeight >= 0) ? Int(usableHeight / pitch) + 1 : 0
 

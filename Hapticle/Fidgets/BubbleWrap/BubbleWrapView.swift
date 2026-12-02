@@ -101,10 +101,26 @@ private struct BubbleCell: View {
     }
 }
 
+/// Crisp neumorphic shadow values, matched to the Figma reference: small
+/// blur and offset so edges read sharp instead of hazy. Dark mode tones
+/// the highlight right down so popped bubbles don't glow with a halo.
+enum BubbleShadow {
+    static let raisedBlur: CGFloat = 1.5
+    static let raisedOffset = CGSize(width: 1, height: 2)
+    static let poppedBlur: CGFloat = 1.5
+    static let poppedOffset: CGFloat = 1.5
+
+    static func raisedOpacity(_ scheme: ColorScheme) -> Double { scheme == .dark ? 0.55 : 0.6 }
+    static func highlightOpacity(_ scheme: ColorScheme) -> Double { scheme == .dark ? 0.12 : 0.9 }
+    static func poppedShadowOpacity(_ scheme: ColorScheme) -> Double { scheme == .dark ? 0.6 : 0.55 }
+    static func sheenOpacity(_ scheme: ColorScheme) -> Double { scheme == .dark ? 0.08 : 0.3 }
+}
+
 /// The unpopped bubble: a raised red dome with a soft drop shadow and a
 /// darker rim at the bottom right.
 private struct RaisedBubble: View {
     let diameter: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Circle()
@@ -122,8 +138,9 @@ private struct RaisedBubble: View {
                     .clipShape(Circle())
             }
             .frame(width: diameter, height: diameter)
-            .shadow(color: Color.shadow.opacity(0.9),
-                    radius: diameter * 0.14, x: diameter * 0.04, y: diameter * 0.1)
+            .shadow(color: Color.shadow.opacity(BubbleShadow.raisedOpacity(colorScheme)),
+                    radius: BubbleShadow.raisedBlur,
+                    x: BubbleShadow.raisedOffset.width, y: BubbleShadow.raisedOffset.height)
     }
 }
 
@@ -133,6 +150,7 @@ private struct PoppedBubble: View {
     let showsSplash: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Circle()
@@ -140,15 +158,19 @@ private struct PoppedBubble: View {
             .overlay {
                 // Faint sheen across the deflated plastic.
                 Circle()
-                    .fill(LinearGradient(colors: [Color.highlight.opacity(0.35), .clear],
-                                         startPoint: .topLeading,
-                                         endPoint: .bottomTrailing))
+                    .fill(LinearGradient(
+                        colors: [Color.highlight.opacity(BubbleShadow.sheenOpacity(colorScheme)), .clear],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing))
             }
             .frame(width: diameter, height: diameter)
-            .shadow(color: Color.highlight, radius: diameter * 0.12,
-                    x: -diameter * 0.06, y: -diameter * 0.06)
-            .shadow(color: Color.shadow.opacity(0.8), radius: diameter * 0.12,
-                    x: diameter * 0.06, y: diameter * 0.08)
+            // Tight, low-blur neumorphic pair: light top-left, shadow bottom-right.
+            .shadow(color: Color.highlight.opacity(BubbleShadow.highlightOpacity(colorScheme)),
+                    radius: BubbleShadow.poppedBlur,
+                    x: -BubbleShadow.poppedOffset, y: -BubbleShadow.poppedOffset)
+            .shadow(color: Color.shadow.opacity(BubbleShadow.poppedShadowOpacity(colorScheme)),
+                    radius: BubbleShadow.poppedBlur,
+                    x: BubbleShadow.poppedOffset, y: BubbleShadow.poppedOffset)
             .overlay {
                 Splash(diameter: diameter)
                     .scaleEffect(showsSplash || reduceMotion ? 1 : 0.3)
