@@ -217,30 +217,28 @@ F_{res} = k_{elastic} \cdot y
 
 ---
 
-### 2.3 The Magnet (Coulomb's Law & MagSafe Orbitals)
+### 2.3 The Magnet (MagSafe Ring Attractor)
 
-The system models a free magnet at $\mathbf{P}\_m = (x\_m, y\_m)$ and $K$ fixed magnetic poles arranged in a circle of radius $R\_{ring}$ at coordinates $\mathbf{P}\_{fixed, i}$.
+The system models a steel puck at $\mathbf{P}\_m$ (relative to the ring centre) and one continuous MagSafe ring of radius $R\_{ring} = 140pt$, the centre line the puck rests on. There are no discrete poles.
 
 1.  **Finger Elastic Connection (Spring Force):**
 ```math
 \mathbf{F}_{spring} = -k_{spring} \cdot (\mathbf{P}_m - \mathbf{P}_{finger})
 ```
 
-2.  **Magnetic Forces (Coulomb's Law Approximation):**
-    Each pole $i$ has charge $q\_i \in \{-1, 1\}$ representing Alternating North/South poles:
+2.  **Ring Field:** with $d = \|\mathbf{P}\_m\| - R\_{ring}$ (signed distance from the ring), the pull points toward the nearest point on the ring:
 ```math
-\mathbf{F}_{mag, i} = C_{coulomb} \cdot \frac{q_{free} \cdot q_i}{\|\mathbf{P}_m - \mathbf{P}_{fixed, i}\|^2 + \epsilon} \cdot \frac{\mathbf{P}_{fixed, i} - \mathbf{P}_m}{\|\mathbf{P}_{fixed, i} - \mathbf{P}_m\|}
+F_{ring} = \mathrm{clamp}\left(\frac{G}{d^2 + \epsilon^2},\ F_{floor},\ F_{max}\right)
 ```
 ```math
-\mathbf{F}_{net} = \mathbf{F}_{spring} + \sum_{i=1}^K \mathbf{F}_{mag, i} - c_{damping} \cdot \mathbf{v}_m
+\mathbf{F}_{net} = \mathbf{F}_{spring} + \mathbf{F}_{ring} + \mathbf{F}_{edges} - c_{damping} \cdot \mathbf{v}_m
 ```
+    The high floor $F\_{floor}$ makes a released puck snap home in about 0.2–0.3s from anywhere on screen. At the exact centre the pull heads for 3 o'clock. The screen edges push back so the puck never leaves.
 
-3.  **Lock & Escape States:**
-    *   **Snap (Orbit Lock):** If distance $d\_i = \|\mathbf{P}\_m - \mathbf{P}\_{fixed, i}\| < D_{snap}$, the free magnet is locked to node $i$.
-    *   **Breakaway:** The user must pull their finger away until the spring tension exceeds the magnetic pull:
-```math
-\|\mathbf{F}_{spring}\| > \|\mathbf{F}_{mag, i}\|
-```
+3.  **Seat & Escape States:**
+    *   **Snap (Seat):** When $|d| < D_{contact}$ (10pt) the puck seats: it is projected onto the ring and its radial speed is absorbed, which plays the clack. Snap strength scales with the radial impact speed.
+    *   **Slide:** While seated and dragged, the puck stays on the ring and slides around it.
+    *   **Breakaway:** The finger must stretch more than $D_{release}$ (48pt) from the ring before a seated puck comes free.
 
 ---
 

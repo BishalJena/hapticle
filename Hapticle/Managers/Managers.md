@@ -95,8 +95,8 @@ The managers are fully equipped to support the remaining four fidgets (Pen, Tick
 | | Slide Friction along Track | Continuous Rumble (`startContinuousFeedback`) | Damping resistance mapped to touch drag speed. |
 | **The Ticket** | Perforation Snap (12pt steps) | Transient Clicks (`playClick`) | Low-intensity, high-repetition ticks as fibers yield. |
 | | Tear-off Release (12pt final) | Transient Click (`playClick`) | Stiff, high-intensity pop click. |
-| **The Magnet** | Center Orbit Rotation | Continuous Rumble (`startContinuousFeedback`) | Magnetic attraction/repulsion hum. Volume/Intensity $\propto \frac{1}{\text{distance}}$. |
-| | Pole Lock (attract snap) | Transient Click (`playClick`) | High-intensity, low-sharpness metallic snap-to-pole. |
+| **The Magnet** | Drag / Pull off the MagSafe ring | Continuous Rumble (`startScalableContinuousFeedback`) | Smooth, haptic-only rumble that grows with the pull toward breakaway. No hum or tick crackle. |
+| | Snap onto the ring | Transient Clicks (`playClick`) + `playMagnetClack` | Strong tap plus a 40% rebound tap 34ms later, with a procedural metallic clack; strength scales with impact speed. |
 | **The Blob** | Jelly Drag Stretch | Continuous Rumble (`startContinuousFeedback`) | Damping rumble representing fluid viscosity. Rumble intensity $\propto \text{stretch distance}$. |
 | | Mitosis Division Pop | Transient Click (`playClick`) | Bubble-burst pop (high intensity, low sharpness). |
 

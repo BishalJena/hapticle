@@ -25,6 +25,10 @@ class SoundManager {
     private var tearLP1: Float = 0.0               // wider lowpass (bandpass upper corner)
     private var tearLP2: Float = 0.0               // narrower lowpass (bandpass lower corner)
     private var isTearingActive = false
+
+    // MARK: - Magnet Clack (procedural snap, see MagnetClackSynth)
+
+    private let magnetClack = MagnetClackSynth()
     
     // MARK: - Pen Click Synth (Procedural Percussion)
     
@@ -177,6 +181,14 @@ class SoundManager {
     func playSystemClick() {
         // SystemSoundID 1104 is the native iOS Digital Crown / selector tick click
         AudioServicesPlaySystemSound(1104)
+    }
+
+    /// Metallic clack of the Magnet puck snapping onto the MagSafe ring.
+    func playMagnetClack(intensity: Double) {
+        guard let engine = audioEngine else { return }
+        magnetClack.attachIfNeeded(to: engine, sampleRate: sampleRate)
+        if !engine.isRunning { try? engine.start() }
+        magnetClack.trigger(intensity: intensity)
     }
     
     /// Start the continuous whirr oscillator.

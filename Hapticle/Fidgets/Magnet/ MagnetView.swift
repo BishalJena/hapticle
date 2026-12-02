@@ -2,21 +2,19 @@ import SwiftUI
 
 struct MagnetView: View {
     @StateObject private var model = MagnetModel()
-    @Environment(\.colorScheme) private var colorScheme
     var onInteractionChange: ((Bool) -> Void)? = nil
 
-    /// True while a drag that began too far from the knob is being ignored,
-    /// so sweeping past the knob mid-gesture doesn't suddenly grab it.
+    /// True while a drag that began too far from the puck is being ignored,
+    /// so sweeping past the puck mid-gesture doesn't suddenly grab it.
     @State private var dragRejected = false
 
-    private let ringOuterDiameter: CGFloat = 291   // 145.5 * 2, from the mid-fi bezel
-    private let ringInnerDiameter: CGFloat = 272   // 136 * 2, the recessed track
+    private let ringOuterDiameter: CGFloat = 291   // 145.5 * 2, centre line of the raised ring
+    private let ringInnerDiameter: CGFloat = 272   // 136 * 2, the recessed centre
     private let ringStrokeWidth: CGFloat = 19
-    private let knobDiameter: CGFloat = 56
-    /// Touches within this distance of the knob center grab it (~2× its radius,
-    /// so it's thumb-friendly and forgiving mid-play).
+    /// Touches within this distance of the puck center grab it (a bit past
+    /// its edge, so it's thumb-friendly and forgiving mid-play).
     private let grabRadius: CGFloat = 56
-    
+
     @Environment(IdleTracker.self) private var idleTracker
 
     var body: some View {
@@ -25,23 +23,12 @@ struct MagnetView: View {
                 Color.fidgetPrimary
                     .ignoresSafeArea()
 
-                // 1. Static neumorphic ring — never rotates; only the knob moves over it.
-                ZStack {
-                    Circle()
-                        .fill(Color.fidgetPrimary)
-                        .frame(width: ringInnerDiameter, height: ringInnerDiameter)
-                        .overlay(innerShadowOverlay)
+                MagSafeRing(outerDiameter: ringOuterDiameter,
+                            innerDiameter: ringInnerDiameter,
+                            strokeWidth: ringStrokeWidth)
+                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
 
-                    Circle()
-                        .stroke(Color.fidgetPrimary, lineWidth: ringStrokeWidth)
-                        .frame(width: ringOuterDiameter, height: ringOuterDiameter)
-                        .shadow(color: Color.shadow.opacity(0.8), radius: 6, x: 6, y: 6)
-                        .shadow(color: Color.highlight.opacity(0.9), radius: 6, x: -6, y: -6)
-                }
-                .position(x: geo.size.width / 2, y: geo.size.height / 2)
-
-                // 2. The draggable magnet knob.
-                knobView
+                MagnetPuck(isSeated: model.isOnRing, isPressed: model.isPressed)
                     .position(
                         x: geo.size.width / 2 + model.position.x,
                         y: geo.size.height / 2 + model.position.y
@@ -51,84 +38,25 @@ struct MagnetView: View {
             .contentShape(Rectangle()) // entire canvas receives touch events
             .gesture(dragGesture(in: geo))
             .onAppear { model.configure(canvasSize: geo.size) }
-            .onChange(of: geo.size) { newSize in
+            .onChange(of: geo.size) { _, newSize in
                 model.configure(canvasSize: newSize)
             }
         }
-        .onChange(of: model.isDragging) { oldValue, newValue in
-            if newValue {
-                // Finger is actively dragging the magnet
+        // Keep the menu away until the puck has snapped home and stopped,
+        // not just until the finger lifts.
+        .onChange(of: model.isActive) { _, active in
+            onInteractionChange?(active)
+            if active {
                 idleTracker.userInteracted()
             } else {
-                // Finger let go (even if the magnet is still sliding/snapping)
                 idleTracker.restartTimer()
             }
         }
     }
-    
-    // MARK: - Knob
-    
-    private var knobView: some View {
-        ZStack {
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [Color(red: 245/255, green: 246/255, blue: 248/255),
-                                 Color(red: 148/255, green: 152/255, blue: 160/255)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .frame(width: knobDiameter, height: knobDiameter)
-                .overlay(Circle().stroke(Color.black.opacity(0.15), lineWidth: 1))
-                .shadow(
-                    color: Color.shadow.opacity(model.isOnRing ? 0.6 : 0.35),
-                    radius: model.isOnRing ? 4 : 8,
-                    x: model.isOnRing ? 3 : 6,
-                    y: model.isOnRing ? 3 : 6
-                )
-
-            poleMarker
-        }
-        // Lifted off the glass while free, settling back down when it seats.
-        .scaleEffect(model.isPressed ? 0.94 : (model.isOnRing ? 1.0 : 1.06))
-        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: model.isPressed)
-        .animation(.spring(response: 0.3, dampingFraction: 0.55), value: model.isOnRing)
-    }
-
-    /// The red "polarity" marker: an open ring in light mode, a filled dot in dark mode,
-    /// matching the mid-fi mockup for each color scheme.
-    @ViewBuilder
-    private var poleMarker: some View {
-        if colorScheme == .dark {
-            Circle()
-                .fill(Color.accent)
-                .frame(width: 14, height: 14)
-        } else {
-            Circle()
-                .stroke(Color.accent, lineWidth: 3)
-                .frame(width: 16, height: 16)
-        }
-    }
-
-    private var innerShadowOverlay: some View {
-        ZStack {
-            Circle()
-                .stroke(Color.shadow.opacity(0.35), lineWidth: 8)
-                .blur(radius: 6)
-                .offset(x: 4, y: 4)
-            Circle()
-                .stroke(Color.highlight.opacity(0.5), lineWidth: 8)
-                .blur(radius: 6)
-                .offset(x: -4, y: -4)
-        }
-        .frame(width: ringInnerDiameter, height: ringInnerDiameter)
-        .clipShape(Circle())
-    }
 
     // MARK: - Drag Gesture
 
-    /// Canvas-wide gesture: grabs the knob only if the touch begins within
+    /// Canvas-wide gesture: grabs the puck only if the touch begins within
     /// `grabRadius` of it, then tracks the finger in canvas coordinates.
     private func dragGesture(in geo: GeometryProxy) -> some Gesture {
         DragGesture(minimumDistance: 0)
@@ -136,12 +64,12 @@ struct MagnetView: View {
                 if model.isDragging {
                     model.handleDragUpdated(to: value.location)
                 } else if !dragRejected {
-                    let knobCenter = CGPoint(
+                    let puckCenter = CGPoint(
                         x: geo.size.width / 2 + model.position.x,
                         y: geo.size.height / 2 + model.position.y
                     )
-                    let distance = hypot(value.startLocation.x - knobCenter.x,
-                                         value.startLocation.y - knobCenter.y)
+                    let distance = hypot(value.startLocation.x - puckCenter.x,
+                                         value.startLocation.y - puckCenter.y)
                     if distance <= grabRadius {
                         model.handleDragStarted(at: value.startLocation)
                         model.handleDragUpdated(to: value.location)
@@ -159,22 +87,155 @@ struct MagnetView: View {
     }
 }
 
+// MARK: - MagSafe Ring
+
+/// Neumorphic MagSafe ring: a raised outer ring around a recessed centre.
+/// Drawn from the theme colours, so it works in light and dark mode.
+struct MagSafeRing: View {
+    let outerDiameter: CGFloat
+    let innerDiameter: CGFloat
+    let strokeWidth: CGFloat
+
+    @Environment(\.colorScheme) private var colorScheme
+    /// The dark design is much subtler: a faint rim light, no glow.
+    private var highlightStrength: Double { colorScheme == .dark ? 0.22 : 0.9 }
+    private var shadowStrength: Double { colorScheme == .dark ? 0.7 : 0.8 }
+
+    var body: some View {
+        ZStack {
+            // Recessed centre: shadow on the top-left inner edge, light on the bottom-right.
+            Circle()
+                .fill(Color.fidgetPrimary)
+                .frame(width: innerDiameter, height: innerDiameter)
+                .overlay(innerShadow)
+
+            // Raised ring: lit from the top-left, casting down-right.
+            Circle()
+                .stroke(Color.fidgetPrimary, lineWidth: strokeWidth)
+                .frame(width: outerDiameter, height: outerDiameter)
+                .shadow(color: Color.shadow.opacity(shadowStrength), radius: 8, x: 6, y: 6)
+                .shadow(color: Color.highlight.opacity(highlightStrength), radius: 8, x: -6, y: -6)
+        }
+    }
+
+    private var innerShadow: some View {
+        ZStack {
+            Circle()
+                .stroke(Color.shadow.opacity(0.4), lineWidth: 8)
+                .blur(radius: 6)
+                .offset(x: 4, y: 4)
+            Circle()
+                .stroke(Color.highlight.opacity(highlightStrength * 0.65), lineWidth: 8)
+                .blur(radius: 6)
+                .offset(x: -4, y: -4)
+        }
+        .frame(width: innerDiameter, height: innerDiameter)
+        .clipShape(Circle())
+    }
+}
+
+// MARK: - Magnet Puck
+
+/// Round steel magnet with a hole through the middle, ringed in red.
+/// The hole is truly see-through, so the ring and background show inside it.
+struct MagnetPuck: View {
+    static let diameter: CGFloat = 70
+    /// Outer edge of the red ring around the hole.
+    static let redRingDiameter: CGFloat = 36
+    static let redRingWidth: CGFloat = 3.5
+    /// The see-through hole, just inside the red ring.
+    static var holeDiameter: CGFloat { redRingDiameter - redRingWidth * 2 }
+    static let bevelWidth: CGFloat = 3
+
+    var isSeated: Bool = true
+    var isPressed: Bool = false
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            // Brushed-steel face: soft light sweeping around the disc.
+            Circle()
+                .fill(
+                    AngularGradient(
+                        colors: [steel(0.98), steel(0.80), steel(0.93), steel(1.0),
+                                 steel(0.84), steel(0.96), steel(0.98)],
+                        center: .center,
+                        angle: .degrees(-45)
+                    )
+                )
+                .overlay(
+                    // Overall top-left light so the face reads as slightly domed.
+                    Circle().fill(
+                        LinearGradient(colors: [.white.opacity(0.35), .clear, .black.opacity(0.08)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+                    )
+                )
+
+            // Chamfered edge: bright top-left, dark bottom-right.
+            Circle()
+                .strokeBorder(
+                    LinearGradient(colors: [steel(0.88), steel(0.62), steel(0.30)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: Self.bevelWidth
+                )
+            Circle()
+                .strokeBorder(Color.white.opacity(0.7), lineWidth: 0.75)
+                .padding(Self.bevelWidth)
+
+            // Red ring around the hole.
+            Circle()
+                .strokeBorder(Color.accent, lineWidth: Self.redRingWidth)
+                .frame(width: Self.redRingDiameter, height: Self.redRingDiameter)
+        }
+        .frame(width: Self.diameter, height: Self.diameter)
+        // Punch the hole all the way through.
+        .mask(
+            Circle()
+                .frame(width: Self.diameter, height: Self.diameter)
+                .overlay(
+                    Circle()
+                        .frame(width: Self.holeDiameter, height: Self.holeDiameter)
+                        .blendMode(.destinationOut)
+                )
+                .compositingGroup()
+        )
+        .compositingGroup()
+        .shadow(color: .black.opacity(shadowOpacity), radius: isSeated ? 5 : 10,
+                x: isSeated ? 3 : 6, y: isSeated ? 4 : 8)
+        // Lifted off the ring while free, settling back down when it seats.
+        .scaleEffect(isPressed ? 0.95 : (isSeated ? 1.0 : 1.05))
+        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: isPressed)
+        .animation(.spring(response: 0.3, dampingFraction: 0.55), value: isSeated)
+    }
+
+    private var shadowOpacity: Double {
+        let base = colorScheme == .dark ? 0.55 : 0.25
+        return isSeated ? base : base * 0.75
+    }
+
+    private func steel(_ brightness: Double) -> Color {
+        Color(red: brightness * 0.96, green: brightness * 0.97, blue: brightness)
+    }
+}
+
 // MARK: - Previews
 
-struct MagnetView_Previews: PreviewProvider {
-    static var previews: some View {
-        Group {
-            MagnetView()
-                .preferredColorScheme(.light)
-                .previewDisplayName("Light Mode")
-                .environment(IdleTracker())
+#Preview("Light") {
+    MagnetView()
+        .preferredColorScheme(.light)
+        .environment(IdleTracker())
+}
 
+#Preview("Dark") {
+    MagnetView()
+        .preferredColorScheme(.dark)
+        .environment(IdleTracker())
+}
 
-            MagnetView()
-                .preferredColorScheme(.dark)
-                .previewDisplayName("Dark Mode")
-                .environment(IdleTracker())
-
-        }
+#Preview("Puck") {
+    HStack(spacing: 40) {
+        MagnetPuck().padding(30).background(Color(white: 0.89))
+        MagnetPuck().padding(30).background(Color(white: 0.27))
     }
 }

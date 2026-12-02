@@ -18,7 +18,7 @@ The classic ballpoint pen, perfected. Experience the distinct resistance, the de
 Pull, stretch, and tear. Feel the cardboard fibers yield perforation-by-perforation under your finger, culminating in a satisfying snap when the ticket rips off the roll.
 
 ### 4. The Magnet Orbit
-Experience the invisible pull of gravity and magnetism. Drag the metal orb through magnetic fields, feel the resonance swell as you get closer to the poles, and snap it into a lock.
+Experience the invisible pull of gravity and magnetism. Pull the steel magnet off its MagSafe ring, feel the pull build as you drag it away, and let go to hear it clack straight back into place.
 
 ### 5. The Viscous Blob
 Stretch and deform a viscoelastic jelly mass. Feel the fluid drag resistance scale with your finger, and witness the blob divide in two with an organic bubble-burst snap.

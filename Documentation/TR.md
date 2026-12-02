@@ -195,9 +195,9 @@ hapticle/
 *   **Logic:** Dragging downwards increases spring-like tension ($F = k \cdot y$). Crossing perforation intervals drops tension temporarily and triggers micro-haptic "snaps" before final separation.
 *   **Key Files:** [hapticle/Hapticle/Fidgets/Ticket/TicketView.swift](hapticle/Hapticle/Fidgets/Ticket/TicketView.swift) & [hapticle/Hapticle/Fidgets/Ticket/TicketModel.swift](hapticle/Hapticle/Fidgets/Ticket/TicketModel.swift)
 
-#### 4. The Magnet (Field Orbitals)
-*   **Concept:** A free-floating magnetic puck snapped to a ring of alternating fixed poles.
-*   **Logic:** Applies Coulomb's Law approximations combined with spring physics between the finger and puck. Alternates push-pull forces, causing Orbit Lock and breakaway snapping.
+#### 4. The Magnet (MagSafe Snap)
+*   **Concept:** A round steel magnet with a hole in the middle that always snaps back onto a MagSafe ring.
+*   **Logic:** An inverse-square ring field (with a strong floor for a quick snap) plus spring physics between the finger and puck. The puck seats on the ring with a clack, slides around it, and breaks free only on a deliberate pull.
 *   **Key Files:** [hapticle/Hapticle/Fidgets/Magnet/ MagnetView.swift](hapticle/Hapticle/Fidgets/Magnet/%20MagnetView.swift) & [hapticle/Hapticle/Fidgets/Magnet/MagnetModel.swift](hapticle/Hapticle/Fidgets/Magnet/MagnetModel.swift)
 
 #### 5. The Blob (Elastic Viscous Mitosis)
