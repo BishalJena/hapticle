@@ -3,7 +3,9 @@ import SwiftUI
 struct BlobView: View {
     @StateObject private var model = BlobModel()
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(IdleTracker.self) private var idleTracker
+    /// Reports `true` while a blob is held or still moving, `false` once
+    /// every blob has settled, so the menu can stay out of the way.
+    var onInteractionChange: ((Bool) -> Void)? = nil
     
     var body: some View {
         GeometryReader { geo in
@@ -13,7 +15,8 @@ struct BlobView: View {
                     .ignoresSafeArea()
                 
                 // ── 2. Neumorphic tile grid ──────────────────────────────────
-                BlobBackgroundGrid(size: geo.size, colorScheme: colorScheme)
+                BlobBackgroundGrid(grid: BlobGrid(canvasSize: geo.size,
+                                                  origin: BlobGrid.origin(for: colorScheme)))
                     .allowsHitTesting(false)
                 
                 // ── 3. Blobs ─────────────────────────────────────────────────
@@ -29,9 +32,19 @@ struct BlobView: View {
             }
             .contentShape(Rectangle())     // entire canvas receives touch events
             .gesture(dragGesture)
-            .onAppear { model.activate(in: geo.size) }
+            .onAppear {
+                model.updateGridOrigin(BlobGrid.origin(for: colorScheme))
+                model.activate(in: geo.size)
+            }
             .onChange(of: geo.size) { _, size in model.updateCanvasSize(size) }
-            .onDisappear { model.deactivate() }
+            .onChange(of: colorScheme) { _, scheme in
+                model.updateGridOrigin(BlobGrid.origin(for: scheme))
+            }
+            .onChange(of: model.isMoving) { _, moving in onInteractionChange?(moving) }
+            .onDisappear {
+                model.deactivate()
+                onInteractionChange?(false)
+            }
         }
     }
     
@@ -40,13 +53,11 @@ struct BlobView: View {
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
-                // Trigger interaction on touch (dragging the jelly)
-                idleTracker.userInteracted()
+                // The menu/idle state is handled by ContentView, which hears
+                // every touch and `onInteractionChange`.
                 model.touchChanged(to: value.location)
             }
             .onEnded { _ in
-                // Restart AFK timer on release, even while jelly is still jiggling
-                idleTracker.restartTimer()
                 model.touchEnded()
             }
     }
@@ -61,22 +72,14 @@ struct BlobView: View {
 /// tile fill = fidgetPrimary so `.foregroundStyle()` adapts the grid to any
 /// theme automatically, with no separate SVG assets needed (per Moreno's note).
 struct BlobBackgroundGrid: View {
-    let size: CGSize
-    let colorScheme: ColorScheme
-    
-    // Grid geometry — mirrors the Figma SVG exactly.
-    private let cols: Int = 5
-    private let tileSize: CGFloat = 66
-    private let step: CGFloat = 76          // tile + 10pt gap
-    private let cornerRadius: CGFloat = 15
-    
-    private var startX: CGFloat { colorScheme == .dark ? 17 : 16 }
-    private var startY: CGFloat { colorScheme == .dark ? 17 : 15 }
-    
-    /// Compute enough rows to fill any iPhone screen height.
-    private var rows: Int {
-        Int(ceil((size.height - startY) / step)) + 2
-    }
+    let grid: BlobGrid
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var size: CGSize { grid.canvasSize }
+    private var cols: Int { BlobGrid.columns }
+    private var rows: Int { grid.drawnRows }
+    private var tileSize: CGFloat { BlobGrid.tileSize }
+    private var cornerRadius: CGFloat { BlobGrid.cornerRadius }
     
     // ── Shadow palette (from Figma filter nodes) ─────────────────────────────
     // Light: white highlight top-left, #A3B1C6 shadow bottom-right
@@ -110,10 +113,7 @@ struct BlobBackgroundGrid: View {
                         .shadow(color: shadowColor,
                                 radius: 6,
                                 x: shadowX, y: shadowY)
-                        .position(
-                            x: startX + CGFloat(col) * step + tileSize / 2,
-                            y: startY + CGFloat(row) * step + tileSize / 2
-                        )
+                        .position(grid.tileCenter(column: col, row: row))
                 }
             }
         }

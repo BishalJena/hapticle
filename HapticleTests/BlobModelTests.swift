@@ -9,6 +9,9 @@ struct BlobModelTests {
 
     private let canvas = CGSize(width: 402, height: 874)
     private var middle: CGPoint { CGPoint(x: canvas.width / 2, y: canvas.height / 2) }
+    private var grid: BlobGrid { BlobGrid(canvasSize: canvas) }
+    /// The tile nearest the middle of the screen, where the first blob sits.
+    private var home: CGPoint { grid.nearestTileCenter(to: middle) }
     private let frame: Double = 1.0 / 120.0
 
     // MARK: - Helpers
@@ -47,11 +50,11 @@ struct BlobModelTests {
 
     // MARK: - Resting state (design)
 
-    @Test func startsWithOneDesignSizedBlobInTheMiddle() {
+    @Test func startsWithOneDesignSizedBlobOnTheMiddleTile() {
         let model = makeModel()
         #expect(model.blobs.count == 1)
         #expect(model.blobs[0].radius == 32)          // 64pt circle from Figma
-        #expect(model.blobs[0].center == middle)
+        #expect(model.blobs[0].center == home)
         #expect(model.blobs[0].stretchLength == 0)
         #expect(model.isSettled)
     }
@@ -60,7 +63,7 @@ struct BlobModelTests {
         let model = makeModel()
         run(model, seconds: 3)
         #expect(model.blobs.count == 1)
-        #expect(model.blobs[0].center == middle)
+        #expect(model.blobs[0].center == home)
         #expect(model.blobs[0].stretchLength == 0)
     }
 
@@ -68,7 +71,7 @@ struct BlobModelTests {
 
     @Test func touchOnBlobGrabsIt() {
         let model = makeModel()
-        model.touchChanged(to: middle)
+        model.touchChanged(to: home)
         #expect(model.isDragging)
         #expect(model.dragBlobID == model.blobs[0].id)
     }
@@ -81,9 +84,9 @@ struct BlobModelTests {
 
     @Test func touchingDownBesideBlobThenSlidingOntoItGrabsIt() {
         let model = makeModel()
-        model.touchChanged(to: CGPoint(x: middle.x, y: middle.y + 200))
+        model.touchChanged(to: CGPoint(x: home.x, y: home.y + 200))
         #expect(!model.isDragging)
-        model.touchChanged(to: middle)
+        model.touchChanged(to: home)
         #expect(model.isDragging)
     }
 
@@ -91,19 +94,19 @@ struct BlobModelTests {
 
     @Test func shortPullStretchesIntoPeanutWithoutSplitting() {
         let model = makeModel()
-        let end = CGPoint(x: middle.x + 90, y: middle.y - 90)   // ~127pt
-        drag(model, from: middle, to: end, speed: 400)
+        let end = CGPoint(x: home.x + 90, y: home.y - 90)   // ~127pt
+        drag(model, from: home, to: end, speed: 400)
 
         #expect(model.blobs.count == 1)
         #expect(model.blobs[0].stretchLength > 100)
         #expect(model.blobs[0].stretchLength < BlobModel.Tuning.splitDistance)
-        #expect(model.blobs[0].center == middle)               // anchored end stays put
+        #expect(model.blobs[0].center == home)                 // anchored end stays put
     }
 
     @Test func pullPastSplitDistanceMakesTwoEqualBlobs() {
         let model = makeModel()
-        let end = CGPoint(x: middle.x + 150, y: middle.y - 150)  // ~212pt
-        drag(model, from: middle, to: end, speed: 600)
+        let end = CGPoint(x: home.x + 150, y: home.y - 150)  // ~212pt
+        drag(model, from: home, to: end, speed: 600)
 
         #expect(model.blobs.count == 2)
         #expect(model.blobs.allSatisfy { $0.radius == 32 })      // same size as the original
@@ -114,13 +117,13 @@ struct BlobModelTests {
 
     @Test func horizontalPullFromTheMiddleCanStillSplit() {
         let model = makeModel()
-        drag(model, from: middle, to: CGPoint(x: canvas.width - 1, y: middle.y), speed: 600)
+        drag(model, from: home, to: CGPoint(x: canvas.width - 1, y: home.y), speed: 600)
         #expect(model.blobs.count == 2)
     }
 
     @Test func daughtersRecoilApartAndSettleAsCircles() {
         let model = makeModel()
-        drag(model, from: middle, to: CGPoint(x: middle.x, y: middle.y - 230), speed: 600)
+        drag(model, from: home, to: CGPoint(x: home.x, y: home.y - 230), speed: 600)
         model.touchEnded()
         run(model, seconds: 4)
 
@@ -131,8 +134,8 @@ struct BlobModelTests {
 
     @Test func sameTouchCannotGrabAgainAfterASplit() {
         let model = makeModel()
-        let end = CGPoint(x: middle.x, y: middle.y - 230)
-        drag(model, from: middle, to: end, speed: 600)
+        let end = CGPoint(x: home.x, y: home.y - 230)
+        drag(model, from: home, to: end, speed: 600)
         #expect(model.blobs.count == 2)
 
         // Finger still down, sitting on the new daughter: no chain-splitting.
@@ -145,19 +148,21 @@ struct BlobModelTests {
         #expect(model.isDragging)
     }
 
-    @Test func releasingEarlySpringsBackToACircleHalfwayAlongThePull() {
+    @Test func releasingEarlySpringsBackToACircleOnTheNearestTile() {
         let model = makeModel()
-        let end = CGPoint(x: middle.x, y: middle.y + 120)
-        drag(model, from: middle, to: end, speed: 400)
+        let end = CGPoint(x: home.x, y: home.y + 120)
+        drag(model, from: home, to: end, speed: 400)
         let lobe = model.blobs[0].lobe
         model.touchEnded()
         run(model, seconds: 3)
 
         #expect(model.blobs.count == 1)
         #expect(model.blobs[0].stretchLength == 0)
-        // Peanut pulls in from both ends, so it settles at the old midpoint.
-        let midpoint = CGPoint(x: (middle.x + lobe.x) / 2, y: (middle.y + lobe.y) / 2)
-        #expect(distance(model.blobs[0].center, midpoint) < 1)
+        // Peanut pulls in from both ends, then settles on the tile nearest
+        // the old midpoint.
+        let midpoint = CGPoint(x: (home.x + lobe.x) / 2, y: (home.y + lobe.y) / 2)
+        #expect(model.blobs[0].center == grid.nearestTileCenter(to: midpoint))
+        #expect(model.isSettled)
         #expect(model.isSettled)
     }
 
@@ -188,14 +193,17 @@ struct BlobModelTests {
 
         run(model, seconds: 3)
         #expect(model.blobs[0].stretchLength == 0)
-        #expect(distance(model.blobs[0].center, CGPoint(x: 175, y: 400)) < 1)
+        // Settles on a tile next to where they met.
+        let center = model.blobs[0].center
+        #expect(center == grid.nearestTileCenter(to: center))
+        #expect(distance(center, CGPoint(x: 175, y: 400)) < BlobGrid.step)
     }
 
     @Test func stretchingOntoAnotherBlobMergesThem() {
         let model = makeModel()
-        let other = CGPoint(x: middle.x, y: middle.y - 150)
+        let other = CGPoint(x: home.x, y: home.y - 150)
         model.blobs.append(BlobEntity(center: other))
-        drag(model, from: middle, to: other, speed: 400)
+        drag(model, from: home, to: other, speed: 400)
 
         #expect(model.blobs.count == 1)
         #expect(!model.isDragging)
@@ -219,7 +227,73 @@ struct BlobModelTests {
         run(model, seconds: 2)
 
         let r = model.blobs[0].radius
-        #expect(model.blobs[0].center.x >= r)
-        #expect(model.blobs[0].center.x <= canvas.width - r)
+        #expect(model.blobs[0].center.x - r >= grid.bounds.minX)
+        #expect(model.blobs[0].center.x + r <= grid.bounds.maxX)
+    }
+
+    // MARK: - Tile grid
+
+    @Test func looseBlobSettlesOntoTheCentreOfTheNearestTile() {
+        let model = makeModel()
+        let spot = CGPoint(x: 236, y: 455)          // between tiles
+        model.blobs = [BlobEntity(center: spot)]
+        run(model, seconds: 3)
+
+        #expect(model.blobs[0].center == grid.nearestTileCenter(to: spot))
+        #expect(model.isSettled)
+    }
+
+    @Test func blobsNeverRestOutsideTheGrid() {
+        let model = makeModel()
+        var blob = BlobEntity(center: CGPoint(x: 380, y: 860))   // off the bottom-right tiles
+        blob.velocity = CGVector(dx: 900, dy: 900)
+        model.blobs = [blob]
+        run(model, seconds: 4)
+
+        let c = model.blobs[0].center, r = model.blobs[0].radius
+        #expect(grid.bounds.contains(CGPoint(x: c.x - r, y: c.y - r)))
+        #expect(grid.bounds.contains(CGPoint(x: c.x + r, y: c.y + r)))
+        #expect(c == grid.nearestTileCenter(to: c))
+    }
+
+    @Test func heldBlobCanStretchPastTheGridEdge() {
+        let model = makeModel()
+        let bottomTile = grid.tileCenter(column: 2, row: grid.fullRows - 1)
+        model.blobs = [BlobEntity(center: bottomTile)]
+        drag(model, from: bottomTile, to: CGPoint(x: bottomTile.x, y: canvas.height), speed: 400)
+
+        #expect(model.isDragging)
+        #expect(model.blobs[0].lobe.y + model.blobs[0].radius > grid.bounds.maxY)
+        #expect(model.blobs[0].center == bottomTile)            // anchor stays on its tile
+    }
+
+    @Test func daughtersSettleOnDifferentTiles() {
+        let model = makeModel()
+        drag(model, from: home, to: CGPoint(x: home.x, y: home.y - 230), speed: 600)
+        model.touchEnded()
+        run(model, seconds: 4)
+
+        #expect(model.blobs.count == 2)
+        #expect(model.blobs.allSatisfy { $0.center == grid.nearestTileCenter(to: $0.center) })
+        #expect(model.blobs[0].center != model.blobs[1].center)
+    }
+
+    // MARK: - Moving state (menu)
+
+    @Test func reportsMovingUntilEveryBlobHasSettled() {
+        let model = makeModel()
+        #expect(!model.isMoving)
+
+        model.touchChanged(to: home)
+        #expect(model.isMoving)                                 // held
+
+        drag(model, from: home, to: CGPoint(x: home.x, y: home.y + 120), speed: 400)
+        model.touchEnded()
+        model.step(dt: frame)
+        #expect(model.isMoving)                                 // still springing back
+
+        run(model, seconds: 4)
+        #expect(!model.isMoving)
+        #expect(model.isSettled)
     }
 }

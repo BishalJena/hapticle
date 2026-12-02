@@ -66,6 +66,9 @@ final class BlobModel: ObservableObject {
         /// Blobs merge once they're closer than this × the sum of their radii.
         static let mergeOverlap: CGFloat = 0.9
 
+        /// Spring pulling a free blob onto the centre of its nearest tile (1/s²).
+        static let tileSnapSpring: CGFloat = 60
+
         /// Fraction of speed kept when bouncing off a screen edge.
         static let wallRestitution: CGFloat = 0.6
         /// Minimum impact speed (pt/s) for a wall bounce to tick.
@@ -86,6 +89,9 @@ final class BlobModel: ObservableObject {
 
     @Published var blobs: [BlobEntity] = []
     @Published private(set) var dragBlobID: UUID?
+    /// True while a blob is held or anything is still moving; the view uses
+    /// it to keep the menu hidden until every blob has settled.
+    @Published private(set) var isMoving = false
 
     var isDragging: Bool { dragBlobID != nil }
 
@@ -100,7 +106,9 @@ final class BlobModel: ObservableObject {
     private var displayLink: CADisplayLink?
     private var lastTimestamp: CFTimeInterval = 0
     private var isActive = false
-    private var canvasSize: CGSize = .zero
+    /// Tile grid the blobs settle into and stay within.
+    private(set) var grid = BlobGrid()
+    private var hasGrid: Bool { grid.canvasSize.width > 0 && grid.canvasSize.height > 0 }
 
     private var fingerPosition: CGPoint = .zero
     /// Finger position relative to the held blob's lobe at grab time.
@@ -119,15 +127,23 @@ final class BlobModel: ObservableObject {
 
     func activate(in size: CGSize) {
         isActive = true
-        canvasSize = size
+        grid.canvasSize = size
         if blobs.isEmpty {
-            blobs = [BlobEntity(center: CGPoint(x: size.width / 2, y: size.height / 2))]
+            let middle = CGPoint(x: size.width / 2, y: size.height / 2)
+            blobs = [BlobEntity(center: hasGrid ? grid.nearestTileCenter(to: middle) : middle)]
         }
     }
 
     func updateCanvasSize(_ size: CGSize) {
-        canvasSize = size
+        grid.canvasSize = size
         startDisplayLink()          // re-contain blobs inside the new bounds
+    }
+
+    /// The light and dark grids sit a point apart; resettle into the new one.
+    func updateGridOrigin(_ origin: CGPoint) {
+        guard grid.origin != origin else { return }
+        grid.origin = origin
+        startDisplayLink()
     }
 
     func deactivate() {
@@ -148,6 +164,7 @@ final class BlobModel: ObservableObject {
         guard !isDragging, !touchConsumed,
               let index = indexOfBlob(at: location) else { return }
         beginGrab(of: index, at: location)
+        refreshIsMoving()
     }
 
     func touchEnded() {
@@ -158,6 +175,7 @@ final class BlobModel: ObservableObject {
         let tension = blobs[index].stretchLength / Tuning.splitDistance
         settleEnergy = 0.2 + 0.5 * min(tension, 1)
         startDisplayLink()
+        refreshIsMoving()
     }
 
     private func beginGrab(of index: Int, at location: CGPoint) {
@@ -201,6 +219,12 @@ final class BlobModel: ObservableObject {
         }
 
         mergeTouchingBlobs()
+        refreshIsMoving()
+    }
+
+    private func refreshIsMoving() {
+        let moving = !isSettled
+        if moving != isMoving { isMoving = moving }
     }
 
     /// The held lobe chases the finger through viscous resistance that grows
@@ -227,7 +251,18 @@ final class BlobModel: ObservableObject {
     /// Free blobs drift to rest and spring any stretch back in, keeping the
     /// peanut's midpoint fixed so both ends pull together like real goo.
     private func stepFree(_ blob: inout BlobEntity, dt: CGFloat, driftDamp: CGFloat) {
-        if blob.velocity.length > 0.5 {
+        if hasGrid {
+            // Drift while being drawn onto the centre of the nearest tile.
+            let target = grid.nearestTileCenter(to: blob.center)
+            let offset = CGVector(dx: target.x - blob.center.x, dy: target.y - blob.center.y)
+            if offset.length < 0.5 && blob.velocity.length < 0.5 {
+                blob.center = target
+                blob.velocity = .zero
+            } else {
+                blob.velocity = (blob.velocity + offset.scaled(Tuning.tileSnapSpring * dt)).scaled(driftDamp)
+                blob.center = blob.center.offset(by: blob.velocity.scaled(dt))
+            }
+        } else if blob.velocity.length > 0.5 {
             blob.velocity = blob.velocity.scaled(driftDamp)
             blob.center = blob.center.offset(by: blob.velocity.scaled(dt))
         } else {
@@ -344,10 +379,10 @@ final class BlobModel: ObservableObject {
 
     // MARK: - Walls
 
-    /// Keep a blob fully on screen. Free blobs bounce (and tick on a hard
+    /// Keep a blob's body inside the tile grid. Free blobs bounce (and tick on a hard
     /// hit); the held blob just stops so it doesn't fight the finger.
     private func containWithinWalls(_ blob: inout BlobEntity, isDragged: Bool) {
-        let clamped = clampedInsideCanvas(blob.center, radius: blob.radius)
+        let clamped = clampedInsideGrid(blob.center, radius: blob.radius)
         var impact: CGFloat = 0
 
         if clamped.x != blob.center.x {
@@ -372,12 +407,15 @@ final class BlobModel: ObservableObject {
         }
     }
 
-    private func clampedInsideCanvas(_ p: CGPoint, radius r: CGFloat) -> CGPoint {
-        guard canvasSize.width > 0, canvasSize.height > 0 else { return p }
-        func clamp(_ v: CGFloat, _ length: CGFloat) -> CGFloat {
-            r * 2 <= length ? min(max(v, r), length - r) : length / 2
+    /// Clamp a blob centre so the whole circle stays within the outer edges
+    /// of the visible tiles. Only the held lobe may reach past them.
+    private func clampedInsideGrid(_ p: CGPoint, radius r: CGFloat) -> CGPoint {
+        guard hasGrid else { return p }
+        let area = grid.bounds
+        func clamp(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat {
+            lo + r <= hi - r ? min(max(v, lo + r), hi - r) : (lo + hi) / 2
         }
-        return CGPoint(x: clamp(p.x, canvasSize.width), y: clamp(p.y, canvasSize.height))
+        return CGPoint(x: clamp(p.x, area.minX, area.maxX), y: clamp(p.y, area.minY, area.maxY))
     }
 
     // MARK: - Display Link
