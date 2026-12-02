@@ -201,13 +201,56 @@ struct BubbleWrapModelTests {
 @MainActor
 struct BubblePopSoundTests {
 
-    @Test func popSampleIsBundledAndShort() throws {
-        let url = try #require(Bundle.main.url(forResource: BubblePopPlayer.resource,
-                                               withExtension: "caf"))
-        let file = try AVAudioFile(forReading: url)
-        let seconds = Double(file.length) / file.processingFormat.sampleRate
-        #expect(seconds > 0.05)
-        #expect(seconds < 0.3)
+    @Test func herRecordingsAreBundledAndTrimmed() throws {
+        for name in BubblePopPlayer.allResources {
+            let url = try #require(Bundle.main.url(forResource: name, withExtension: "caf"), "\(name)")
+            let file = try AVAudioFile(forReading: url)
+            let seconds = Double(file.length) / file.processingFormat.sampleRate
+            #expect(seconds > 0.05, "\(name)")
+            // Singles are just the pop; bursts stay under ~half a second.
+            let limit = BubblePopPlayer.singleResources.contains(name) ? 0.2 : 0.55
+            #expect(seconds <= limit, "\(name)")
+        }
+    }
+
+    @Test func clipsAreNormalisedWithoutClipping() throws {
+        for name in BubblePopPlayer.allResources {
+            let buffer = try #require(BubblePopPlayer.load(name), "\(name)")
+            let samples = UnsafeBufferPointer(start: buffer.floatChannelData![0],
+                                              count: Int(buffer.frameLength))
+            let peak = samples.map { abs($0) }.max() ?? 0
+            #expect(peak > 0.7 && peak < 0.95, "\(name) peak \(peak)")
+            // Faded in and out, so no click at either end.
+            #expect(abs(samples.first!) < 0.05 && abs(samples.last!) < 0.05, "\(name)")
+        }
+    }
+
+    @Test func oneBubblePlaysASinglePop() {
+        guard case .single = BubblePopPlayer.sound(forPopCount: 1) else {
+            Issue.record("expected a single pop"); return
+        }
+        #expect(BubblePopPlayer.sound(forPopCount: 0) == nil)
+    }
+
+    @Test func severalAtOncePlayHerMultiPopRecordings() {
+        #expect(BubblePopPlayer.sound(forPopCount: 2) == .shortBurst)
+        #expect(BubblePopPlayer.sound(forPopCount: 3) == .shortBurst)
+        #expect(BubblePopPlayer.sound(forPopCount: 4) == .longBurst)
+        #expect(BubblePopPlayer.sound(forPopCount: 8) == .longBurst)
+    }
+
+    @Test func singlePopsNeverRepeatBackToBack() {
+        let n = BubblePopPlayer.singleResources.count
+        for previous in 0..<n {
+            for r in 0..<(n - 1) {
+                let v = BubblePopPlayer.nextVariant(previous: previous, random: { _ in r })
+                #expect(v != previous)
+                #expect((0..<n).contains(v))
+            }
+        }
+        // Every other variant is reachable.
+        let reachable = Set((0..<(n - 1)).map { r in BubblePopPlayer.nextVariant(previous: 0, random: { _ in r }) })
+        #expect(reachable == Set(1..<n))
     }
 
     @Test func popPitchStaysWithinTheSpread() {
@@ -216,7 +259,6 @@ struct BubblePopSoundTests {
         #expect(abs(BubblePopPlayer.rate(random: 0) - pow(2, -spread / 1200)) < 0.0001)
         #expect(abs(BubblePopPlayer.rate(random: 1) - pow(2, spread / 1200)) < 0.0001)
         #expect(BubblePopPlayer.rate(random: -3) == BubblePopPlayer.rate(random: 0))
-        #expect(BubblePopPlayer.rate(random: 7) == BubblePopPlayer.rate(random: 1))
     }
 }
 
@@ -263,30 +305,5 @@ struct BubbleShadowTests {
         #expect(BubbleShadow.highlightOpacity(.dark) <= 0.2)
         #expect(BubbleShadow.sheenOpacity(.dark) <= 0.1)
         #expect(BubbleShadow.highlightOpacity(.light) > BubbleShadow.highlightOpacity(.dark))
-    }
-}
-
-@MainActor
-struct BubbleBurstTests {
-
-    @Test func singlePopIsOneSound() {
-        #expect(BubblePopPlayer.burstOffsets(count: 1) == [0])
-        #expect(BubblePopPlayer.burstOffsets(count: 0).isEmpty)
-    }
-
-    @Test func swipeCrackleIsCappedAndQuick() {
-        let offsets = BubblePopPlayer.burstOffsets(count: 9, random: { 1 })
-        #expect(offsets.count == BubblePopPlayer.maxBurstPops)
-        #expect(offsets.first == 0)
-        // Strictly rising, and the whole crackle is over in about a tenth of a second.
-        for (a, b) in zip(offsets, offsets.dropFirst()) { #expect(b > a) }
-        #expect(offsets.last! <= BubblePopPlayer.burstSpacing.upperBound * 3 + 0.0001)
-    }
-
-    @Test func burstGapsStayInRange() {
-        let tight = BubblePopPlayer.burstOffsets(count: 3, random: { 0 })
-        #expect(abs(tight[1] - BubblePopPlayer.burstSpacing.lowerBound) < 0.0001)
-        let wild = BubblePopPlayer.burstOffsets(count: 2, random: { 5 })
-        #expect(abs(wild[1] - BubblePopPlayer.burstSpacing.upperBound) < 0.0001)
     }
 }

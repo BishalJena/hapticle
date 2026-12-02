@@ -11,6 +11,11 @@
 import SwiftUI
 
 struct BubbleWrapView: View {
+    /// True while the radial menu is open over this screen. The red sheet
+    /// fades out so the menu sits on the plain primary background instead
+    /// of a hazy red blur.
+    var isCovered = false
+
     @StateObject private var model = BubbleWrapModel()
     @Environment(IdleTracker.self) private var idleTracker
 
@@ -22,6 +27,8 @@ struct BubbleWrapView: View {
 
                 BubbleSheet(grid: model.grid, popped: model.popped)
                     .allowsHitTesting(false)
+                    .opacity(isCovered ? 0 : 1)
+                    .animation(.easeOut(duration: isCovered ? 0.2 : 0.25), value: isCovered)
             }
             .contentShape(Rectangle())
             .gesture(popGesture)

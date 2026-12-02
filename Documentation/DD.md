@@ -206,8 +206,10 @@ A full screen of bubble wrap that you pop one bubble at a time, or many at once 
     *   One crisp transient per touch event that pops something (`intensity = 0.85`, `sharpness = 0.95`). No continuous rumble or buzz, even on a swipe.
     *   One soft tap (`intensity = 0.35`, `sharpness = 0.3`) when the sheet refills.
 *   **Audio Design:**
-    *   A short bubble-pop sample (`Fidgets/BubbleWrap/Sounds/bubble-pop.caf`) with up to ±150 cents of random pitch per pop, played through a 6-voice pool so quick pops overlap.
-    *   When a swipe pops several bubbles in one event, a short crackle of up to 4 pops plays 18–32ms apart, each slightly quieter.
+    *   Beatrice's own recordings, trimmed, high-passed and peak-normalised (`Fidgets/BubbleWrap/Sounds/`).
+    *   One bubble: one of four single pops (`bubble-pop-1…4.caf`, 0.15s), never the same one twice in a row, with a ±60 cent pitch nudge.
+    *   Several bubbles in one touch event: a recorded multi-pop, `bubble-burst-short.caf` for 2–3 and `bubble-burst-long.caf` (0.5s) for 4 or more.
+*   **Menu:** while the radial menu is open over Bubble Wrap, the red sheet fades out so the menu sits on the plain primary background.
 
 ---
 
