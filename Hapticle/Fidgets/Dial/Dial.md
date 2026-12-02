@@ -464,47 +464,26 @@ This framework connects the physics loop directly to hardware outputs, convertin
 
 ---
 
-## 11. Current Implementation Details
+## 11. Current Implementation Details (December 2026 rework)
 
-The current implementation of the dial in the codebase under [Hapticle/Fidgets/Dial/](file:///Users/moreno_m5/Projects/hapticle/Hapticle/Fidgets/Dial/) has been optimized to match these specifications:
+Sections 1–10 are the original brainstorm. The shipped Dial now works like this:
 
-### 11.1 Visual Layer Refactoring (DialView.swift)
-*   **Shadow Stability Solution:** Rather than rotating any shadow-casting circles, we keep all background circular layers 100% static. The **Outer Circular Rim** is drawn as a static circle with diameter `300` and `stroke: 25`, holding static top-left highlight and bottom-right shadow modifiers.
-*   **Rotating Markings:** Only the **24 ticks** (radial rectangles) and the **Red Indicator Dot** (offset by $x: -73, y: 65$) are placed inside the rotating container. This container rotates by `model.rotationAngle`.
-*   **Depth Click Sensation:** When the user touches/drags the dial, `model.isPressed` is flagged. The shadows on the static outer ring contract slightly (radius decreases from 5 to 3.5, offsets shift from 5 to 3.5), simulating a physical mechanical dial being pressed downward into the casing.
+### 11.1 Look (DialView.swift), matched to the Mid-Fi designs
+*   **Static raised ring** (r ≈ 147pt, 16pt band in light; 145.5pt / 19pt in dark) with the usual top-left light.
+*   **Fixed tick scale:** 24 ticks that never move. The **big tick** (4×18pt) sits at 225° clockwise from 12 o'clock (about 7:30) and marks home.
+*   **Sunken centre** (r = 130pt light, 136pt dark) drawn with inner shadows.
+*   **Red finger dimple** (40pt, Accent red to match the Blob and the Magnet ring): a shallow hollow like the dimple on a hardware knob. It is the only moving part, and it is positioned by trigonometry instead of being rotated, so its shading always stays lit from the top-left.
+*   `onInteractionChange` reports true while the dial is touched, coasting or settling, so the menu stays away until the dial has stopped.
 
-### 11.2 Rotational Physics Loop (DialModel.swift)
-*   **Frame Synchronization:** Runs on `CADisplayLink` inside `stepPhysics(link:)`, integrating time steps dynamically.
-*   **Torque Calculations:**
-    *   **Torsion Spring Touch Link:** If dragging, calculates rotation difference $(\theta_{finger} - \theta)$ normalized to $[-\pi, \pi]$ and multiplies by `springConstant` (default: 350.0).
-    *   **Sinusoidal Potential Wells:** Calculates restoring detent torque pulling to the nearest index step using $-T_{detent} \cdot \sin(N_{detents} \cdot \theta)$ (default $T_{detent} = 25.0$).
-    *   **Friction Damping:** Applies continuous damping opposing the speed: $-c \cdot \omega$ (default $c = 3.0$).
-*   **Newton Integration:** Computes acceleration $\alpha = \frac{\tau_{net}}{I}$ using Moment of Inertia $I = 0.5 \cdot m$ (default mass $m = 0.2$).
-*   **Self-Termination:** If the user releases the dial, the loop runs until velocity falls below $0.01$ and the angle settles in a potential well, automatically calling `.invalidate()` to save battery.
+### 11.2 Feel (DialModel.swift)
+*   **Drag:** the dial follows the finger 1:1 overall (the angle is unwrapped, so you can keep turning past half a turn), but lingers on each notch and hops between them (`notchStickiness`). The home notch holds a little more firmly. A 40pt centre dead zone does nothing.
+*   **One crisp click per notch.** There is no continuous rumble and no whirr. Clicks get slightly stronger and sharper with speed. Clicks are at least 40ms apart; when notches come faster than that, some are skipped instead of blurring into a buzz.
+*   **Home thunk:** passing the big tick plays a heavier, lower transient plus a rounder sound.
+*   **Flick:** the dial coasts with exponential friction (`coastFriction`), then below 2.5 rad/s (4 rad/s at home) drops into the notch it is heading for with a critically damped pull, so there is no wobble.
+*   Haptics and sound go through the `DialFeedback` protocol, so tests record them. `runsOwnClock: false` plus `step(dt:)` drives the simulation in tests.
 
-### 11.3 Center-Zone Gradiented Deadzone & Heavy Braking
-*   **Center Sensitivity Issue:** Touching the center ($r \to 0$) makes angle math ($\Delta\theta = \Delta x / r$) extremely sensitive and erratic.
-*   **Touch Uncoupling & Braking Core:** If the user drags their finger inside the center deadzone ($r < 40\text{px}$):
-    *   The spring coupling torque is uncoupled (`touchTorque = 0.0`), acting as a virtual finger-up.
-    *   An extra heavy **4.0x braking friction** is applied (`activeDamping = damping * 4.0`) to absorb kinetic energy and slow down any spin.
-*   **Smooth Re-Anchoring:** When the finger slides back outside the deadzone ($r \ge 40\text{px}$), the model immediately **re-anchors** the starting touch metrics, preventing any abrupt snapping or jumping.
+### 11.3 Sound (Managers/DialTickSynth.swift)
+*   Made in code: a 30ms dry tick (3.2kHz snap, 1.25kHz body, a noise click) and a 90ms home thunk (700Hz knock, 170Hz body). Each ends with a short fade. The two voices are mixed separately, so a tick never cuts off a thunk.
 
-### 11.4 High-Fidelity Physics-Based Haptic Handoff (16Hz – 28Hz)
-*   **Auto-Invalidation Recovery:** `HapticsManager` automatically invalidates the player reference (`continuousPlayer = nil`) on any update failures (e.g. app backgrounding/resets), triggering a zero-latency recreation on the next physics frame.
-*   **Maximum Click Limits:** Pushed discrete ticks to the absolute physical limits of the Taptic Engine (`16Hz` – `28Hz`), avoiding system drops under the `30ms` click throttle.
-*   **Non-Linear Handoff Curves:** To eliminate tactile "dead spots" or energy dips:
-    *   **Clicks Fade Out** quadratically: `1.0 - alpha * alpha` (keeping ticks crisp for longer).
-    *   **Rumble Fades In** with a square-root swell: `sqrt(alpha)` (raising the whirr volume rapidly early on).
-
-### 11.5 #IF DEBUG Tuning Panel Overlay
-*   **Tuning Controls:** Slide-up panel exposing real-time sliders for Mass, Damping, Spring Constant, Detent Count, Detent Spacing, and Haptic Intensity.
-*   **Clipboard Serialization:** Includes a "Copy Settings" button to write configuration structures directly to `UIPasteboard.general.string`.
-*   **Production Safety:** Wrapped completely in `#if DEBUG` compiler directives and positioned in a safe-area-aligned overlay, ensuring zero footprint in release builds.
-
-
-
-
-
-
-
-
+### 11.4 Debug tuning panel
+*   Debug builds only. Tap the invisible top-right corner to open it. It has sliders for coast friction, notch stickiness, click strength, click sharpness and big-tick thunk strength. "Defaults" restores `DialTuning.standard`, and "Copy Settings" copies the values to the clipboard.

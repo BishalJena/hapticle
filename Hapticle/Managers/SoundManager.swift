@@ -29,6 +29,10 @@ class SoundManager {
     // MARK: - Magnet Clack (procedural snap, see MagnetClackSynth)
 
     private let magnetClack = MagnetClackSynth()
+
+    // MARK: - Dial notch ticks (procedural, see DialTickSynth)
+
+    private let dialTicks = DialTickSynth()
     
     // MARK: - Pen Click Synth (Procedural Percussion)
     
@@ -189,6 +193,14 @@ class SoundManager {
         magnetClack.attachIfNeeded(to: engine, sampleRate: sampleRate)
         if !engine.isRunning { try? engine.start() }
         magnetClack.trigger(intensity: intensity)
+    }
+
+    /// Soft detent tick of the Dial, or the lower thunk at the home notch.
+    func playDialTick(intensity: Double, isHome: Bool) {
+        guard let engine = audioEngine else { return }
+        dialTicks.attachIfNeeded(to: engine, sampleRate: sampleRate)
+        if !engine.isRunning { try? engine.start() }
+        dialTicks.trigger(intensity: intensity * 0.8, isHome: isHome)
     }
     
     /// Start the continuous whirr oscillator.
